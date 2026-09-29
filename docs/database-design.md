@@ -59,12 +59,43 @@ The MVP uses five rehabilitation exercises:
 - All primary keys are **UUIDs**.
 - `profiles.id` is the same value as `auth.users.id`, so every table that references `profiles.id` is indirectly tied to the user's Auth identity.
 
+### Allowed-value columns
+
+For the MVP, constrained-value columns use **`text` + `CHECK` constraints** rather than PostgreSQL enum types:
+
+| Column                     | Allowed values |
+|----------------------------|----------------|
+| `profiles.role`            | `patient`, `therapist`, `kiosk` |
+| `patients.condition_type`  | `lower_back_pain`, `stroke`, `parkinsons` |
+| `rehab_sessions.status`    | `pending`, `active`, `completed`, `cancelled` |
+| `session_exercises.status` | `pending`, `active`, `completed`, `skipped` |
+| `feedback.source`          | `ai` (initially) |
+| `feedback.severity`        | `positive`, `info`, `warning` |
+
+**Reason:** the allowed values remain strongly constrained while being easier to evolve through later migrations.
+
 ### Deletion
 
-- MVP client applications (mobile and kiosk) have **no delete permissions** on clinical records.
-- **Cascading deletion must not be used casually.** Deactivation via `is_active` / `status` fields is preferred where appropriate.
-- The exact `ON DELETE` behaviour of every foreign key is marked for **migration review**.
-- A formal **retention and deletion policy** must be designed before any real-patient use.
+- MVP client applications (mobile and kiosk) have **no clinical hard-delete capability**.
+- **Cascading deletion is not used.** Deactivation via `is_active` / `status` fields is preferred where appropriate.
+- For MVP clinical/history-preserving relationships, foreign keys use explicit **`ON DELETE RESTRICT`**. This applies to:
+
+| Referencing table / column | References |
+|---|---|
+| `profiles.id` | `auth.users.id` |
+| `patients.profile_id` | `profiles.id` |
+| `patients.created_by_therapist_id` | `therapists.id` |
+| `therapists.profile_id` | `profiles.id` |
+| `devices.profile_id` | `profiles.id` |
+| `therapist_patients.therapist_id` / `patient_id` | `therapists.id` / `patients.id` |
+| `assignments.patient_id` / `therapist_id` / `exercise_id` | `patients.id` / `therapists.id` / `exercises.id` |
+| `rehab_sessions.patient_id` / `device_id` | `patients.id` / `devices.id` |
+| `session_exercises.rehab_session_id` / `exercise_id` / `assignment_id` | `rehab_sessions.id` / `exercises.id` / `assignments.id` |
+| `scores.session_exercise_id` | `session_exercises.id` |
+| `feedback.session_exercise_id` | `session_exercises.id` |
+| `therapist_notes.session_exercise_id` / `therapist_id` | `session_exercises.id` / `therapists.id` |
+
+- Actual deletion and retention workflows are **future work**. A formal **retention and deletion policy** must be designed before any real-patient use.
 
 ---
 
@@ -113,7 +144,13 @@ Therapist and kiosk profiles created by trusted/admin provisioning are initializ
 - Their profile initialization is considered **complete during trusted provisioning**.
 - Their production onboarding is **not designed yet**.
 
-Both the **local Supabase config** (`supabase/config.toml` — e.g. `auth.enable_signup`, `auth.email.enable_signup`) and the **hosted Supabase Auth settings** must eventually be configured so that public signup is disabled. Therapist-led patient creation does not require public signup, because the trusted backend creates Auth users with privileged server-side credentials. Neither setting has been changed yet.
+**Public signup must be disabled for the MVP.** Both the **local Supabase config** (`supabase/config.toml`) and the **hosted project's Auth settings** must eventually reflect:
+
+- unrestricted signup disabled (e.g. `auth.enable_signup`)
+- email signup disabled for public clients (e.g. `auth.email.enable_signup`)
+- anonymous sign-in disabled (e.g. `auth.enable_anonymous_sign_ins`)
+
+Patient Auth users are created **only** by the trusted therapist-led backend flow, which uses privileged server-side credentials and therefore does not require public signup. Therapist and kiosk users remain trusted/admin provisioned. Neither the local nor the hosted settings have been changed yet.
 
 ---
 
@@ -158,6 +195,7 @@ Authenticated Supabase Edge Function
       |- create patients row
       |    (created_by_therapist_id = calling therapist)
       |- create active therapist_patients relationship
+      |- trigger verification email to the patient
       v
 Temporary login credentials (returned once)
       |
@@ -176,7 +214,21 @@ Therapist securely gives them to patient
 
 - **Only the creating therapist** (`patients.created_by_therapist_id`) may perform **onboarding credential reset** or **pre-onboarding email correction**, and only while onboarding is incomplete.
 - **Ordinary therapist-patient assignment does NOT grant credential-management permission.** Other actively assigned therapists have clinical access only.
-- Seed/admin-created test patients may require an explicit provisioning strategy for `created_by_therapist_id` during implementation. That strategy is **not designed here**.
+- `created_by_therapist_id` is **required (NOT NULL)** for every patient. There is **no NULL/system-created exception** in the MVP.
+- Synthetic seed patients must also reference a **synthetic seed therapist**. Seed order is therefore:
+
+```
+therapist account/profile
+      |
+      v
+therapists row
+      |
+      v
+patient accounts/profiles
+      |
+      v
+patients rows referencing the seed therapist
+```
 
 ### Patient code generation
 
@@ -276,13 +328,24 @@ Planned `profiles` fields track onboarding state:
 | `temporary_password_expires_at` | ~24 hours after issuance   | After this time the temporary credential is rejected by MIRA's trusted flows. May become `NULL` once onboarding is complete. |
 | `profile_completed_at`          | `NULL`                     | The patient has not yet reviewed/confirmed their profile. |
 
-Email verification state comes from **Supabase Auth** (e.g. the user's email confirmation status) and is not duplicated in `profiles`. The exact verification mechanism is **not designed yet**.
+Email verification state is **`auth.users.email_confirmed_at`**, which is the **authoritative** source. It is **not duplicated** in `profiles`.
 
-### First-login flow
+### Onboarding order
 
-Because email is the patient's login and recovery identity, **email verification is required before normal patient application access** (consistent with [security.md](security.md) §2).
+Patient accounts are created with **email verification required**. Because email is the patient's login and recovery identity, verification is required before normal patient application access (consistent with [security.md](security.md) §2).
+
+Final onboarding order:
 
 ```
+Therapist creates patient
+      |
+      v
+Verification email is sent
+      |
+      v
+Patient verifies email
+      |
+      v
 Patient logs in using temporary credentials
       |
       v
@@ -298,9 +361,6 @@ Trusted MIRA password-change flow completes
 must_change_password becomes false
       |
       v
-Email verification (if not already verified)
-      |
-      v
 Complete / Confirm Profile screen
       |
       v
@@ -314,8 +374,8 @@ Patient Home (normal clinical access)
 
 Normal patient clinical/application access requires **ALL** of:
 
-1. `must_change_password = false`
-2. required email verification is complete
+1. `auth.users.email_confirmed_at IS NOT NULL`
+2. `must_change_password = false`
 3. `profile_completed_at IS NOT NULL`
 
 If **any** requirement is missing, the patient remains restricted to the minimal onboarding/account-security experience. "Onboarding complete" throughout this document means all three requirements are met.
@@ -352,17 +412,18 @@ Use a narrow database authorization helper, such as:
 is_patient_fully_onboarded()
 ```
 
-- It evaluates the **currently authenticated user** and checks:
-  - the patient profile
-  - `must_change_password`
-  - `profile_completed_at`
-  - the required Supabase Auth email-verification state
+- It evaluates **only the currently authenticated user** (`auth.uid()`) and checks:
+  - the patient profile (`role = 'patient'`)
+  - `auth.users.email_confirmed_at IS NOT NULL` — the authoritative email-verification state
+  - `must_change_password = false`
+  - `profile_completed_at IS NOT NULL`
 - This approach is **preferred over custom JWT claims**, because claims may remain stale until the token is refreshed.
-- If `SECURITY DEFINER` is required, the helper must:
+- Because `auth.users` is outside the ordinary public application schema, the helper **may require `SECURITY DEFINER`**. If so, it must:
   - set a fixed `search_path`
-  - use minimal privileges
-  - accept no user-controlled object names
-  - return a narrowly scoped result
+  - use minimal privilege
+  - perform only `auth.uid()`-scoped checks
+  - accept no arbitrary identifiers supplied by the client
+  - return a narrowly scoped (boolean) result
   - be thoroughly tested
 - It is **not implemented yet**.
 
@@ -493,7 +554,7 @@ This remains an **accepted prototype limitation**. A production system should pr
 |--------------|-------------|-------|
 | `id`         | UUID        | Primary key. References `auth.users.id`. |
 | `full_name`  | text        | Required for all roles (not nullable). For patients, supplied by the therapist at creation. |
-| `role`       | enum/text   | Required. Allowed values: `patient`, `therapist`, `kiosk`. Canonical role source. |
+| `role`       | text + CHECK | Required. Allowed values: `patient`, `therapist`, `kiosk`. Canonical role source. |
 | `avatar_url` | text        | Nullable. |
 | `must_change_password` | boolean | Initial patient value: `true`. Set to `false` only by the trusted MIRA password-change flow. Enforced server-side. Therapist/kiosk provisioning default: `false`. |
 | `temporary_password_expires_at` | timestamptz | Nullable. Initial patient value: ~24 hours after issuance. Updated by the trusted credential-reset flow; may become `NULL` once onboarding is complete. Enforced by MIRA, not by Supabase Auth. Therapist/kiosk provisioning default: `NULL`. |
@@ -525,8 +586,8 @@ This remains an **accepted prototype limitation**. A production system should pr
 | `id`             | UUID        | Primary key. |
 | `profile_id`     | UUID        | Required. Unique. Foreign key → `profiles.id` (profile must have `role = 'patient'`). |
 | `patient_code`   | text        | Required. Unique. **Generated by the backend**; opaque, no personal information. Example: `P-7K4Q2M`. |
-| `condition_type` | enum/text   | Required. Allowed values: `lower_back_pain`, `stroke`, `parkinsons`. |
-| `created_by_therapist_id` | UUID | Foreign key → `therapists.id`. Required for therapist-created patients. Records which therapist created the patient account. |
+| `condition_type` | text + CHECK | Required. Allowed values: `lower_back_pain`, `stroke`, `parkinsons`. |
+| `created_by_therapist_id` | UUID | **Required (NOT NULL).** Foreign key → `therapists.id`. Records which therapist created the patient account. Seed patients reference a synthetic seed therapist. |
 | `created_at`     | timestamptz | `default now()`. |
 | `updated_at`     | timestamptz | `default now()`, automatically maintained. |
 
@@ -538,7 +599,7 @@ This remains an **accepted prototype limitation**. A production system should pr
 | `stroke`          | Stroke              |
 | `parkinsons`      | Parkinson's Disease |
 
-**Migration review:** `condition_type` should be constrained to exactly these three values (e.g. via an enum type or `CHECK` constraint).
+`condition_type` is constrained to exactly these three values using a `text` column with a `CHECK` constraint (see [Allowed-value columns](#allowed-value-columns)).
 
 **Privacy rules — NOT included in the MVP**
 
@@ -654,15 +715,20 @@ These exercises may be available to all three patient groups, but **assignment m
 
 **Security**
 
-- Only a therapist with an **active** `therapist_patients` relationship to the patient may create or update assignments for that patient.
+- Therapists may **READ** assignments of actively linked patients through RLS.
+- Clinical assignment mutations do **not** happen through unrestricted direct table writes. A **trusted prescription operation / Edge Function** is used for:
+  - creating an assignment
+  - replacing a prescription
+  - deactivating an assignment
+- That operation verifies the authenticated therapist has an **active** `therapist_patients` relationship to the patient.
+- Therapists have **no direct INSERT/UPDATE** grant or policy on this table.
 - Patients may **read** their own assignments but **cannot** prescribe exercises.
 
 **Prescription history**
 
-- An existing prescription is **not overwritten** when its sets, repetitions, or instructions meaningfully change.
-- Preferred MVP behaviour:
-  1. **deactivate** the previous assignment (`is_active = false`)
-  2. **create a new** assignment row with the new prescription
+- Meaningful changes to the **exercise, sets, repetitions, or instructions** must **not** overwrite the existing prescription. Instead:
+  1. old assignment → `is_active = false`
+  2. new assignment → **new row** with the new prescription
 - This preserves basic prescription history even before the audit system exists.
 - Completed rehab sessions are also protected by the prescription snapshot stored in `session_exercises` (see below).
 
@@ -698,14 +764,17 @@ These exercises may be available to all three patient groups, but **assignment m
 | `id`           | UUID        | Primary key. |
 | `patient_id`   | UUID        | Foreign key → `patients.id`. |
 | `device_id`    | UUID        | Nullable. Foreign key → `devices.id`. Set **only** by the trusted pairing flow. |
-| `status`       | enum/text   | Allowed values: `pending`, `active`, `completed`, `cancelled`. |
+| `status`       | text + CHECK | Allowed values: `pending`, `active`, `completed`, `cancelled`. |
 | `started_at`   | timestamptz | Nullable. |
 | `completed_at` | timestamptz | Nullable. Planned constraint: not before `started_at`. |
 | `created_at`   | timestamptz | `default now()`. |
 | `updated_at`   | timestamptz | `default now()`, automatically maintained. |
 
+- **Patients do NOT directly insert `rehab_sessions`.** Patients have no direct INSERT grant/policy on this table. Sessions are created only by the trusted [session-start operation](#session-start).
 - A patient/client may **NOT** directly set `rehab_sessions.device_id`.
 - Rehab sessions begin **unbound** (`device_id` is null) with status `pending`, and are later bound to a kiosk through the trusted pairing flow (see [Device Pairing](#device-pairing)).
+- A rehab session always contains **at least one** session exercise; it is never created with zero exercises.
+- A rehab session may be **completed only when all of its `session_exercises` are terminal** (`completed` or `skipped`). The trusted session workflow performs this transition; clients never directly force the `completed` state.
 - The kiosk does **not** write to this table directly. Status changes on a kiosk go through trusted Edge Functions (see [Trusted Backend](#trusted-backend-edge-functions)).
 
 ---
@@ -719,14 +788,14 @@ These exercises may be available to all three patient groups, but **assignment m
 | `id`                      | UUID        | Primary key. |
 | `rehab_session_id`        | UUID        | Foreign key → `rehab_sessions.id`. |
 | `exercise_id`             | UUID        | Foreign key → `exercises.id`. |
-| `assignment_id`           | UUID        | Nullable. Foreign key → `assignments.id`. |
+| `assignment_id`           | UUID        | **Required (NOT NULL).** Foreign key → `assignments.id`. |
 | `sequence_number`         | integer     | Order within the rehab session. Planned constraints: `> 0`, unique within a rehab session. |
 | `prescribed_sets`         | integer     | Required. Snapshot. Planned constraint: `> 0`. |
 | `prescribed_repetitions`  | integer     | Required. Snapshot. Planned constraint: `> 0`. |
 | `prescribed_instructions` | text        | Nullable. Snapshot. |
 | `sets_completed`          | integer     | Planned constraint: `>= 0`. |
 | `repetitions_completed`   | integer     | Planned constraint: `>= 0`. |
-| `status`                  | enum/text   | Allowed values: `pending`, `active`, `completed`, `skipped`. |
+| `status`                  | text + CHECK | Allowed values: `pending`, `active`, `completed`, `skipped`. |
 | `started_at`              | timestamptz | Nullable. |
 | `completed_at`            | timestamptz | Nullable. |
 | `updated_at`              | timestamptz | `default now()`, automatically maintained. |
@@ -734,12 +803,25 @@ These exercises may be available to all three patient groups, but **assignment m
 **Creation**
 
 - `session_exercises` are **NOT** created directly by patients or kiosks.
-- A **trusted backend operation** creates them when a rehab session begins, based on the patient's **active assignments**.
+- The trusted [session-start operation](#session-start) creates them together with the rehab session, from the patient's **active assignments**.
+- **Every session exercise must originate from an active assignment**, so `assignment_id` is required in the MVP.
 
 **Prescription snapshot**
 
-- `prescribed_sets`, `prescribed_repetitions`, and `prescribed_instructions` **snapshot the prescription at the time of the session**.
-- Later changes to `assignments` therefore **do not alter historical rehab session records**.
+The trusted session-start path snapshots:
+
+- `assignment_id`
+- `exercise_id`
+- `prescribed_sets`
+- `prescribed_repetitions`
+- `prescribed_instructions`
+
+This preserves the prescription that existed **when the session started**. Later changes to `assignments` therefore **do not alter historical rehab session records**.
+
+**Scoring and completion**
+
+- A score may be accepted only while this session exercise is `active` and its rehab session is `active` (see [Trusted scoring path](#trusted-scoring-path)).
+- Successful scoring marks the session exercise `completed` in the same atomic operation.
 
 ---
 
@@ -780,7 +862,7 @@ These exercises may be available to all three patient groups, but **assignment m
 | `id`                  | UUID        | Primary key. |
 | `session_exercise_id` | UUID        | Foreign key → `session_exercises.id`. |
 | `source`              | text        | Initial value: `ai`. Planned constraint: limited to allowed sources. |
-| `severity`            | enum/text   | Allowed values: `positive`, `info`, `warning`. |
+| `severity`            | text + CHECK | Allowed values: `positive`, `info`, `warning`. |
 | `message`             | text        | |
 | `created_at`          | timestamptz | `default now()`. |
 
@@ -851,9 +933,37 @@ Supabase Edge Function
 Database write using trusted server credentials
 ```
 
-Planned operations (names illustrative, not final) include: start a rehab session, update session exercise state, complete/cancel a rehab session, and submit scores + AI feedback.
+Planned kiosk operations (names illustrative, not final) include: fetch the minimum session payload, activate a paired rehab session, update session exercise state, cancel a rehab session, complete a rehab session, and submit scores + AI feedback.
 
-Other planned trusted Edge Functions (not kiosk-facing) include **patient creation** by an authenticated therapist, **onboarding temporary-credential reset** and **pre-onboarding email correction** by the creating therapist only, the **patient password change** flow, and therapist **`condition_type` changes** (see [Patient Onboarding](#patient-onboarding)). They follow the same trusted backend security rules below, adapted to the caller's role, and must be rate-limited, retry-safe, and return generic errors where they could otherwise reveal unrelated patients.
+Other planned trusted Edge Functions (not kiosk-facing) include **session start** by an onboarded patient, **prescription operations** (create / replace / deactivate assignments) by an actively assigned therapist, **patient creation** by an authenticated therapist, **onboarding temporary-credential reset** and **pre-onboarding email correction** by the creating therapist only, the **patient password change** flow, and therapist **`condition_type` changes** (see [Patient Onboarding](#patient-onboarding)). They follow the same trusted backend security rules below, adapted to the caller's role, and must be rate-limited, retry-safe, and return generic errors where they could otherwise reveal unrelated patients.
+
+### Session start
+
+**Patients do NOT directly insert `rehab_sessions`.** When an onboarded patient presses **Start Session**:
+
+```
+Patient App
+    ->
+trusted Edge Function
+    ->
+verify authenticated patient
+    ->
+verify fully onboarded
+    ->
+load active assignments
+    ->
+create rehab_session
+    ->
+create session_exercises from active assignments
+```
+
+- The new rehab session is created **unbound** (`device_id` is null) with status `pending`, and is later paired with a kiosk (see [Device Pairing](#device-pairing)).
+- Each session exercise snapshots `assignment_id`, `exercise_id`, `prescribed_sets`, `prescribed_repetitions`, and `prescribed_instructions` from its active assignment.
+- Creating the rehab session and its session exercises should behave **atomically** as far as practical.
+- **No active assignments:** a rehab session cannot be created with zero exercises. If the patient has no active assignments, the operation:
+  - does **not** create a `rehab_sessions` row
+  - does **not** create `session_exercises` rows
+  - returns a safe user-facing result such as: *"No active exercises are currently assigned."*
 
 ### Trusted scoring path
 
@@ -869,7 +979,33 @@ Kiosk
   -> write scores + AI feedback
 ```
 
-Score input validation covers the documented ranges, the presence of `model_version`, and allowed feedback `source`/`severity` values.
+**Score preconditions.** A score may be created **only** when:
+
+- `rehab_sessions.status = 'active'` **AND**
+- `session_exercises.status = 'active'`
+
+The trusted scoring operation:
+
+1. validates the authenticated kiosk/device
+2. validates the device is active
+3. validates the rehab session belongs to the device
+4. validates the rehab session is `active`
+5. validates the session exercise belongs to the rehab session
+6. validates the session exercise is `active`
+7. validates score ranges and payload (`model_version` present; feedback `source`/`severity` allowed)
+8. inserts the score
+9. inserts the AI feedback
+10. marks the session exercise `completed`
+
+Steps 8–10 are **atomic**: either all related database changes succeed or none do.
+
+A new score is **not accepted** when the session exercise is `pending`, `completed`, or `skipped`, or when the rehab session is `pending`, `completed`, or `cancelled`. **A score cannot be added after session completion.**
+
+### Session completion
+
+- A rehab session may be completed **only when all** of its `session_exercises` are terminal (`completed` or `skipped`).
+- The **trusted session workflow** performs this transition.
+- Clients do **not** directly force the `completed` state.
 
 ### Trusted backend security
 
@@ -933,9 +1069,16 @@ The pairing data model (e.g. a pairing-code table) is **not designed yet** and r
 
 ### Kiosk data access
 
-The kiosk does **not** receive ordinary read access to the full `patients` table (or to other patients' profiles).
+The kiosk receives its **minimum session payload through a trusted Edge Function**.
 
-Its session UI should eventually use a **restricted backend function, view, or Edge Function** that returns only the minimum data needed for the active rehab session, such as:
+The kiosk is **not** granted general `SELECT` access to:
+
+- `patients`
+- `therapists`
+- `profiles` (other than its own)
+- `therapist_patients`
+
+The Edge Function returns **only** the minimum fields required by the active rehab session, such as:
 
 - patient display name
 - patient code, if needed
@@ -943,18 +1086,22 @@ Its session UI should eventually use a **restricted backend function, view, or E
 - exercise name and instructions
 - sets/repetitions
 
-Medical history and unrestricted patient records are **never** exposed to the kiosk. The exact mechanism is a **migration review** decision.
+Medical history and unrestricted patient records are **never** exposed to the kiosk.
 
 ### Patient-visible therapist identity
 
-Patients should be able to see **minimal information about their currently assigned therapist**, such as a display name.
+Patients may see **minimal information about their currently assigned therapists** through a narrow RPC/database function such as:
 
-Patients do **not** get unrestricted read access to `therapists`, `profiles`, or `therapist_patients`. Instead, a **restricted view/function/API** will later return only:
+```
+get_my_active_therapists()
+```
 
-- therapist display name
-- possibly the therapist ID, if required internally
-
-Only **currently active** therapist relationships are returned.
+- It returns **only** fields such as:
+  - the therapist identifier, if internally required
+  - the therapist display/full name
+- It returns **only currently active** therapist relationships for the calling patient (`auth.uid()`-scoped).
+- Patients still receive **no unrestricted `SELECT`** access to `therapists`, `therapist_patients`, or other users' profiles.
+- If it requires `SECURITY DEFINER`, it follows the same rules as other helpers (see [RLS helper functions](#rls-helper-functions)).
 
 ---
 
@@ -986,7 +1133,7 @@ Only **currently active** therapist relationships are returned.
         rehab_sessions -------- devices      (bound only via trusted pairing)
              |
       session_exercises ------- exercises
-             |                  assignments (optional; prescription snapshotted)
+             |                  assignments (required; prescription snapshotted)
      /       |          \
  scores   feedback   therapist_notes
  (trusted scoring path)   (private)
@@ -1003,7 +1150,7 @@ Only **currently active** therapist relationships are returned.
 - **`assignments`**: each assignment connects one patient, one prescribing therapist, and one exercise from the `exercises` library. A therapist may create assignments only for patients they are actively linked to. Meaningful prescription changes create a new row and deactivate the old one.
 - **`patients` → `rehab_sessions`** (one-to-many): a patient performs many rehab sessions over time.
 - **`devices` → `rehab_sessions`** (one-to-many, optional): a rehab session may be bound to one kiosk via `device_id`, set only by the trusted pairing flow.
-- **`rehab_sessions` → `session_exercises`** (one-to-many): created by the trusted backend when a rehab session begins, from the patient's active assignments. Each entry is ordered (`sequence_number`), references an `exercises` row and optionally the `assignments` row it fulfils, and snapshots the prescription.
+- **`rehab_sessions` → `session_exercises`** (one-to-many): created together with the rehab session by the trusted session-start operation, from the patient's active assignments. Each entry is ordered (`sequence_number`), references an `exercises` row and (required) the `assignments` row it fulfils, and snapshots the prescription. A rehab session always has at least one session exercise.
 - **`session_exercises` → `scores`** (one-to-one): at most one AI score per performed exercise (unique `session_exercise_id`), written only via the trusted scoring path.
 - **`session_exercises` → `feedback`** (one-to-many): an exercise may have several AI observations, written only via the trusted scoring path.
 - **`session_exercises` → `therapist_notes`** (one-to-many): actively assigned therapists may add private notes to a performed exercise; each note records its author.
@@ -1021,47 +1168,47 @@ Legend: **R** = read · **C** = create · **U** = update · **—** = no access 
 | Table | Patient | Therapist | Kiosk | Anonymous |
 |---|---|---|---|---|
 | `profiles` | R own; U own permitted non-clinical fields (`full_name`, `avatar_url`) — **not** `role`, `must_change_password`, or `temporary_password_expires_at` | R own; R names of actively linked patients; C patient profiles **EF only**; onboarding credential reset / email correction **EF only, creating therapist only, onboarding incomplete only** | R own | — |
-| `patients` | R own (cannot change `patient_code` or `condition_type`) | R actively linked patients only; C **EF only** (patient-creation flow); U `condition_type` **EF only** while actively assigned | — (restricted function only) | — |
-| `therapists` | — (restricted function for own therapist's name) | R own | — | — |
-| `therapist_patients` | — (restricted function) | R own relationships; initial link to a newly created patient **EF only** | — | — |
+| `patients` | R own (cannot change `patient_code` or `condition_type`) | R actively linked patients only; C **EF only** (patient-creation flow); U `condition_type` **EF only** while actively assigned | — (minimum session payload via **EF only**) | — |
+| `therapists` | — (`get_my_active_therapists()` only) | R own | — | — |
+| `therapist_patients` | — (`get_my_active_therapists()` only) | R own relationships; initial link to a newly created patient **EF only** | — | — |
 | `exercises` | R | R | R exercises for its active rehab session | — (auth required) |
-| `assignments` | R own | R/C/U for actively linked patients only (prescription changes = deactivate + new row) | — (restricted function only) | — |
+| `assignments` | R own | R actively linked patients' (RLS); create / replace / deactivate **EF only** (trusted prescription operation; no direct INSERT/UPDATE) | — (minimum session payload via **EF only**) | — |
 | `devices` | — | — | R own | — |
-| `rehab_sessions` | R own; C own *(future, where allowed; cannot set `device_id`)* | R actively linked patients' | R sessions bound to its device; writes **EF only** | — |
-| `session_exercises` | R own; **cannot create** | R actively linked patients' | R for sessions bound to its device; writes **EF only** | — |
+| `rehab_sessions` | R own; start session **EF only** (no direct INSERT; cannot set `device_id`) | R actively linked patients' | R sessions bound to its device; writes **EF only** | — |
+| `session_exercises` | R own; **cannot create** (created by the session-start EF) | R actively linked patients' | R for sessions bound to its device; writes **EF only** | — |
 | `scores` | R own | R actively linked patients' | writes **EF only** | — |
 | `feedback` | R own | R actively linked patients' | writes **EF only** | — |
 | `therapist_notes` | **—** | R/C only while actively assigned to the patient; U own only while actively assigned | — | — |
 
 ### Patient
 
-**Can read:** own profile · own patient record · own assignments · own rehab sessions · own session exercises · own scores · own AI feedback · exercise library · currently assigned therapist's display name (via restricted function)
+**Can read:** own profile · own patient record · own assignments · own rehab sessions · own session exercises · own scores · own AI feedback · exercise library · currently assigned therapists' display names (via `get_my_active_therapists()` only)
 
 **During onboarding (any normal-access requirement missing):** only own minimal profile/onboarding state · the password replacement flow · email verification where required · profile confirmation/completion. **No** assignments, rehab sessions, scores, AI feedback, kiosk pairing, session creation, therapist notes, or other clinical actions.
 
 **Can (after onboarding):** update permitted non-clinical fields of their own profile (e.g. correct `full_name`, `avatar_url`) · recover a forgotten password through the supported secure Supabase Auth recovery flow (patient-controlled) · change their login email as a future patient-controlled account-security operation
 
-**May eventually:** create a rehab session for themselves where allowed (without setting `device_id`) · confirm kiosk pairing from mobile
+**Can (after onboarding, via trusted Edge Functions only):** start a rehab session (created from their active assignments; no direct INSERT; cannot set `device_id`) · confirm kiosk pairing from mobile · see minimal info about currently assigned therapists via `get_my_active_therapists()`
 
-**Cannot:** view another patient · read therapist notes · read `therapists`, other profiles, or `therapist_patients` directly · directly modify `must_change_password`, `temporary_password_expires_at`, `role`, `patient_code`, or `condition_type` · unlock MIRA by changing the Auth password outside the trusted MIRA flow · change therapist relationships · modify clinical prescriptions (assignments) · create `session_exercises` · create or edit AI scores or AI feedback · modify therapist notes, device relationships, or other clinical records · browse devices · bind a rehab session to a device · delete clinical records
+**Cannot:** view another patient · read therapist notes · read `therapists`, other profiles, or `therapist_patients` directly · directly modify `must_change_password`, `temporary_password_expires_at`, `role`, `patient_code`, or `condition_type` · unlock MIRA by changing the Auth password outside the trusted MIRA flow · change therapist relationships · modify clinical prescriptions (assignments) · directly insert `rehab_sessions` · start a session with zero exercises · force a rehab session to `completed` · create `session_exercises` · create or edit AI scores or AI feedback · modify therapist notes, device relationships, or other clinical records · browse devices · bind a rehab session to a device · delete clinical records
 
 ### Therapist
 
 **Can read:** own profile · only patients with an active `therapist_patients` relationship · those patients' assignments, rehab sessions, session exercises, scores, and AI feedback · private therapist notes for those patients (including historical notes) **only while actively assigned** · exercise library
 
-**Can:** request creation of a new patient through the trusted patient-creation Edge Function, providing the patient's `full_name`, email, and `condition_type` (the backend generates `patient_code` and creates the active `therapist_patients` link between the creating therapist and the new patient) · **as the creating therapist only, and only while the patient's onboarding is incomplete:** request a replacement temporary credential or a correction of a mistyped patient email through trusted Edge Functions · request a `condition_type` change for an actively linked patient through the trusted clinical operation · create assignments only for actively linked patients · deactivate and replace assignments when prescriptions change · create therapist notes while actively assigned · update their own therapist notes while still actively assigned
+**Can:** request creation of a new patient through the trusted patient-creation Edge Function, providing the patient's `full_name`, email, and `condition_type` (the backend generates `patient_code` and creates the active `therapist_patients` link between the creating therapist and the new patient) · **as the creating therapist only, and only while the patient's onboarding is incomplete:** request a replacement temporary credential or a correction of a mistyped patient email through trusted Edge Functions · request a `condition_type` change for an actively linked patient through the trusted clinical operation · create, replace, and deactivate assignments for actively linked patients **only through the trusted prescription operation** (meaningful changes = deactivate old + new row) · create therapist notes while actively assigned · update their own therapist notes while still actively assigned
 
-**Cannot:** choose the patient's permanent password · read the patient's final password · reset credentials or change the login email of a patient they did not create (ordinary assignment grants no credential-management permission) · reset or learn a patient password, or change a patient's login email, after onboarding is complete · choose `patient_code` · directly update `patients` rows · persist, log, or cache a temporary password · set arbitrary roles · create therapist or kiosk accounts through the patient-creation flow · directly create Auth users from the client or use Auth Admin APIs · access unassigned or formerly assigned patients · read notes (even their own) after the relationship becomes inactive · create or modify AI-generated scores · change user roles · otherwise change therapist-patient relationships · browse unrelated devices · delete clinical records
+**Cannot:** choose the patient's permanent password · read the patient's final password · reset credentials or change the login email of a patient they did not create (ordinary assignment grants no credential-management permission) · reset or learn a patient password, or change a patient's login email, after onboarding is complete · choose `patient_code` · directly update `patients` rows · directly insert or update `assignments` · overwrite an existing prescription · persist, log, or cache a temporary password · set arbitrary roles · create therapist or kiosk accounts through the patient-creation flow · directly create Auth users from the client or use Auth Admin APIs · access unassigned or formerly assigned patients · read notes (even their own) after the relationship becomes inactive · create or modify AI-generated scores · change user roles · otherwise change therapist-patient relationships · browse unrelated devices · delete clinical records
 
 ### Kiosk
 
 **Direct table writes to clinical tables: NONE.**
 
-**Can read:** own profile and device record · only rehab sessions bound to its device · session exercises for those sessions · exercises required for the active rehab session · minimum patient display data **via a restricted function/view/Edge Function only**
+**Can read:** own profile and device record · only rehab sessions bound to its device · session exercises for those sessions · exercises required for the active rehab session · minimum session payload (patient display data, exercises, sets/repetitions) **via a trusted Edge Function only**
 
-**Can (via trusted Edge Functions only):** update rehab session state for sessions bound to itself · update session exercise state · submit AI scores and feedback · create/display a pairing code
+**Can (via trusted Edge Functions only):** update rehab session state for sessions bound to itself · update session exercise state · submit AI scores and feedback (only while both the rehab session and session exercise are `active`) · create/display a pairing code
 
-**Cannot:** directly insert/update `rehab_sessions`, `session_exercises`, `scores`, or `feedback` · read the `patients` table directly · browse all patients or therapists · browse unrestricted historical health information · read or modify therapist notes · modify roles · modify therapist-patient relationships · bind itself to a rehab session without the trusted pairing flow · delete clinical records
+**Cannot:** directly insert/update `rehab_sessions`, `session_exercises`, `scores`, or `feedback` · `SELECT` from `patients`, `therapists`, other `profiles`, or `therapist_patients` · submit a score for a non-active session exercise or rehab session, or after session completion · browse all patients or therapists · browse unrestricted historical health information · read or modify therapist notes · modify roles · modify therapist-patient relationships · bind itself to a rehab session without the trusted pairing flow · delete clinical records
 
 ### Anonymous (not signed in)
 
@@ -1079,15 +1226,15 @@ These constraints are planned and **not yet implemented**.
 
 | Table | Planned constraint |
 |---|---|
-| `patients` | `condition_type` ∈ {`lower_back_pain`, `stroke`, `parkinsons`} |
-| `profiles` | `role` ∈ {`patient`, `therapist`, `kiosk`} |
+| `patients` | `condition_type` ∈ {`lower_back_pain`, `stroke`, `parkinsons`} (`text` + `CHECK`); `created_by_therapist_id` NOT NULL |
+| `profiles` | `role` ∈ {`patient`, `therapist`, `kiosk`} (`text` + `CHECK`) |
 | `therapist_patients` | only one active relationship per `(therapist_id, patient_id)` |
 | `exercises` | `default_sets > 0`, `default_repetitions > 0` |
 | `assignments` | `sets > 0`, `repetitions > 0` |
-| `rehab_sessions` | `completed_at` is not before `started_at` |
-| `session_exercises` | `prescribed_sets > 0`, `prescribed_repetitions > 0`, `sets_completed >= 0`, `repetitions_completed >= 0`, `sequence_number > 0`, `sequence_number` unique within a rehab session |
+| `rehab_sessions` | `status` ∈ {`pending`, `active`, `completed`, `cancelled`} (`text` + `CHECK`); `completed_at` is not before `started_at` |
+| `session_exercises` | `status` ∈ {`pending`, `active`, `completed`, `skipped`} (`text` + `CHECK`); `assignment_id` NOT NULL; `prescribed_sets > 0`, `prescribed_repetitions > 0`, `sets_completed >= 0`, `repetitions_completed >= 0`, `sequence_number > 0`, `sequence_number` unique within a rehab session |
 | `scores` | `primary_outcome` 3–15, `control_factor` 7–35, `total_score` 10–50 |
-| `feedback` | `source` limited to allowed sources (initially `ai`); `severity` ∈ {`positive`, `info`, `warning`} |
+| `feedback` | `source` ∈ allowed sources (initially `ai`); `severity` ∈ {`positive`, `info`, `warning`} (both `text` + `CHECK`) |
 
 ### Status transitions
 
@@ -1103,6 +1250,7 @@ active  -> cancelled
 ```
 
 - Terminal: `completed`, `cancelled`. Completed or cancelled rehab sessions must **not** return to `active`.
+- `active -> completed` is allowed **only when all** of the rehab session's `session_exercises` are `completed` or `skipped`, and is performed only by the trusted session workflow.
 
 **`session_exercises`**
 
@@ -1114,13 +1262,16 @@ active  -> skipped
 ```
 
 - Terminal: `completed`, `skipped`. There is **no transition out of** `completed` or `skipped`.
+- `active -> completed` happens when the trusted scoring operation accepts a score (atomically with the score and feedback inserts).
 
 ### Cross-table integrity
 
 **Foreign keys alone are insufficient.** The migration/RLS design must also enforce:
 
 - An `assignments` row's therapist has an **active** `therapist_patients` relationship to that patient.
-- `session_exercises.assignment_id` corresponds to the same patient (via the rehab session) and the same `exercise_id`.
+- `session_exercises.assignment_id` corresponds to the same patient (via the rehab session) and the same `exercise_id`, and the assignment was **active** when the session was started.
+- Every rehab session has **at least one** session exercise.
+- A score is created only while both its rehab session and session exercise are `active`.
 - A `therapist_notes` author is **currently authorized** (active relationship) for that rehab session's patient.
 - `scores` / `feedback` creation belongs to the correct rehab session and device, via the trusted scoring path.
 - `patients`, `therapists`, and `devices` rows correspond to profiles with the matching `role`.
@@ -1143,16 +1294,19 @@ If `SECURITY DEFINER` functions are used, they must:
 
 Foreign-key columns used by RLS/access checks (e.g. `profile_id`, `patient_id`, `therapist_id`, `device_id`, `rehab_session_id`, `session_exercise_id`) should be **indexed**.
 
-### API exposure
+### API exposure and grants
 
-MIRA does **not** rely on automatic API table exposure behaviour for security. The migrations must explicitly control:
+MIRA does **not** depend on Supabase automatic table exposure behaviour for security. Every migration must explicitly consider:
 
-- table privileges/grants
-- authentication requirements
-- Row Level Security
-- policies
+- `REVOKE`
+- `GRANT`
+- the authentication role (`anon`, `authenticated`)
+- RLS enablement
+- RLS policies
 
-**RLS remains mandatory for all sensitive tables exposed through the Data API.**
+- Sensitive tables must **never** become accessible merely because they exist in the `public` schema.
+- Only the **minimum operation** required for each role is granted.
+- **RLS remains mandatory for all sensitive tables exposed through the Data API.**
 
 ---
 
