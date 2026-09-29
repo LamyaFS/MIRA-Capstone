@@ -52,7 +52,7 @@ The MVP uses five rehabilitation exercises:
 - All timestamps are planned as **`timestamptz`**.
 - `created_at`: `default now()`.
 - `updated_at`: `default now()`, automatically maintained (e.g. by an update trigger).
-- Tables with `updated_at`: `profiles`, `therapist_patients`, `assignments`, `devices`, `rehab_sessions`, `session_exercises`, `therapist_notes`.
+- Tables with `updated_at`: `profiles`, `patients`, `therapist_patients`, `assignments`, `devices`, `rehab_sessions`, `session_exercises`, `therapist_notes`.
 
 ### Identifiers
 
@@ -100,6 +100,19 @@ The MVP uses five rehabilitation exercises:
 - All data used during development remains **synthetic/demo data only**.
 - Future administrator/staff onboarding (and any production self-registration or invitation flow) remains **out of scope**.
 
+**Therapist and kiosk provisioning defaults**
+
+Therapist and kiosk profiles created by trusted/admin provisioning are initialized with:
+
+| Field                           | Value |
+|---------------------------------|-------|
+| `must_change_password`          | `false` |
+| `temporary_password_expires_at` | `NULL` |
+
+- They are **not** subject to the patient first-login temporary-password workflow.
+- Their profile initialization is considered **complete during trusted provisioning**.
+- Their production onboarding is **not designed yet**.
+
 Both the **local Supabase config** (`supabase/config.toml` — e.g. `auth.enable_signup`, `auth.email.enable_signup`) and the **hosted Supabase Auth settings** must eventually be configured so that public signup is disabled. Therapist-led patient creation does not require public signup, because the trusted backend creates Auth users with privileged server-side credentials. Neither setting has been changed yet.
 
 ---
@@ -143,6 +156,7 @@ Authenticated Supabase Edge Function
       |    must_change_password = true,
       |    temporary_password_expires_at = now + ~24 hours
       |- create patients row
+      |    (created_by_therapist_id = calling therapist)
       |- create active therapist_patients relationship
       v
 Temporary login credentials (returned once)
@@ -155,7 +169,14 @@ Therapist securely gives them to patient
 - The privileged account-creation operation exists **only** in a trusted backend/Edge Function.
 - The backend **never trusts a client-supplied role**. It always creates the new profile with `role = 'patient'`, regardless of request input or `user_metadata`.
 - The active `therapist_patients` relationship is created between **the creating therapist** (derived from the authenticated caller, not from request input) and the new patient.
+- `patients.created_by_therapist_id` records **which therapist created the patient account**, also derived from the authenticated caller.
 - This flow creates **patient accounts only**. It cannot create therapist or kiosk accounts.
+
+### Creating therapist and credential management
+
+- **Only the creating therapist** (`patients.created_by_therapist_id`) may perform **onboarding credential reset** or **pre-onboarding email correction**, and only while onboarding is incomplete.
+- **Ordinary therapist-patient assignment does NOT grant credential-management permission.** Other actively assigned therapists have clinical access only.
+- Seed/admin-created test patients may require an explicit provisioning strategy for `created_by_therapist_id` during implementation. That strategy is **not designed here**.
 
 ### Patient code generation
 
@@ -186,12 +207,27 @@ The initial password must:
 
 The therapist may know the temporary password **only** because it must be given to the patient. The therapist must **NOT** know the patient's final password.
 
-**Expiration and reset**
+**Expiration**
 
 - Onboarding access using an **expired** temporary credential is **rejected** by MIRA's trusted flows.
-- A therapist may later request a **replacement temporary credential** through a trusted **reset Edge Function** (same authorization rules: authenticated therapist with an active relationship to that patient).
-- Resetting temporary credentials generates a new temporary password, keeps `must_change_password = true`, and updates `temporary_password_expires_at`.
 - Once onboarding is complete, `temporary_password_expires_at` may become `NULL`.
+
+**Expiry enforcement limitation (accepted for the MVP)**
+
+- `temporary_password_expires_at` is enforced by **MIRA application/backend authorization**, not by Supabase Auth.
+- Supabase Auth may still **successfully authenticate** the temporary credentials after MIRA's expiry time.
+- If that happens, MIRA must still **deny** normal onboarding and clinical operations, because the temporary credential is considered expired. The patient needs a replacement credential from the creating therapist.
+
+**Temporary credential reset (onboarding only)**
+
+- Reset is allowed **ONLY while patient onboarding is incomplete**.
+- **Only the creating therapist** (`created_by_therapist_id`) may request it, through a trusted **reset Edge Function**, which must verify:
+  - the authenticated therapist
+  - the caller is the patient's `created_by_therapist_id`
+  - onboarding is incomplete
+- Reset generates a new temporary password, keeps `must_change_password = true`, updates `temporary_password_expires_at`, and **revokes existing patient sessions** (see [Session revocation](#session-revocation)).
+- **Once onboarding is complete, therapists cannot reset or learn a new patient password.**
+- After onboarding, forgotten-password recovery is **patient-controlled**, using the supported secure Supabase Auth recovery flow.
 
 **Delivery to the therapist application**
 
@@ -207,6 +243,28 @@ The generated temporary password may be **returned once** to the therapist appli
 - be **removed** when the therapist leaves that screen
 
 **Future production note:** a patient-controlled activation/invite flow (e.g. an emailed single-use link) should replace shared temporary passwords, so staff never know a usable patient password.
+
+### Session revocation
+
+- A **successful first-login password replacement** must invalidate/revoke the patient's **other existing sessions**, using the supported Supabase Auth session-management mechanism.
+- **Issuance of a replacement temporary credential** must also invalidate the patient's **existing sessions**.
+- **Purpose:** anyone who previously knew a temporary credential must not remain authenticated after the patient secures the account.
+- Exact implementation APIs are **not specified yet**.
+
+### Pre-onboarding email correction
+
+**Before onboarding is complete**, the creating therapist may request correction of a mistyped patient email through a trusted Edge Function. The operation must:
+
+- verify the authenticated therapist
+- verify the caller is the patient's `created_by_therapist_id`
+- verify onboarding is incomplete
+- validate the new email
+- update the Auth identity safely
+- require verification of the corrected email
+- invalidate or refresh relevant onboarding state as appropriate
+- eventually generate an audit event
+
+**After patient onboarding is complete**, therapists may **not** change the patient's login email. Future email changes are **patient-controlled account-security operations**.
 
 ### Onboarding state
 
@@ -252,15 +310,19 @@ profile_completed_at is set
 Patient Home (normal clinical access)
 ```
 
-**Normal clinical access requires all of:**
+### Normal patient access requirements
 
-- `must_change_password = false`
-- required email verification completed
-- profile onboarding completed (`profile_completed_at` set) where appropriate
+Normal patient clinical/application access requires **ALL** of:
+
+1. `must_change_password = false`
+2. required email verification is complete
+3. `profile_completed_at IS NOT NULL`
+
+If **any** requirement is missing, the patient remains restricted to the minimal onboarding/account-security experience. "Onboarding complete" throughout this document means all three requirements are met.
 
 ### Server-side onboarding restriction
 
-`must_change_password` is **NOT merely a UI flag**. While a patient has `must_change_password = true` (or has not otherwise met the normal-access requirements above), they must **NOT** have normal clinical/application access.
+`must_change_password` is **NOT merely a UI flag**. Until **all** [normal patient access requirements](#normal-patient-access-requirements) are met, a patient must **NOT** have normal clinical/application access.
 
 They may access **only** the minimum functionality required for onboarding:
 
@@ -280,7 +342,29 @@ They must **NOT** be allowed to:
 - access therapist notes
 - perform other clinical actions
 
-**Future RLS policies and Edge Functions must enforce this server-side** (e.g. via a narrowly scoped helper such as "patient has completed onboarding"). Hiding screens in the app is not sufficient.
+**Future RLS policies and Edge Functions must enforce this server-side.** Hiding screens in the app is not sufficient.
+
+**Planned RLS onboarding check**
+
+Use a narrow database authorization helper, such as:
+
+```
+is_patient_fully_onboarded()
+```
+
+- It evaluates the **currently authenticated user** and checks:
+  - the patient profile
+  - `must_change_password`
+  - `profile_completed_at`
+  - the required Supabase Auth email-verification state
+- This approach is **preferred over custom JWT claims**, because claims may remain stale until the token is refreshed.
+- If `SECURITY DEFINER` is required, the helper must:
+  - set a fixed `search_path`
+  - use minimal privileges
+  - accept no user-controlled object names
+  - return a narrowly scoped result
+  - be thoroughly tested
+- It is **not implemented yet**.
 
 ### Password change security
 
@@ -293,6 +377,7 @@ The planned MIRA password-change operation:
 3. updates the Supabase Auth password using the trusted operation
 4. **never** logs or stores the new password
 5. **only after** a successful Auth password update, sets `must_change_password = false`
+6. revokes the patient's other existing sessions (see [Session revocation](#session-revocation))
 
 `must_change_password` and `temporary_password_expires_at` must **NOT** be editable by the patient through ordinary profile update permissions.
 
@@ -336,7 +421,7 @@ Direct, unrestricted client-table updates of `condition_type` are **not** permit
 
 ### Error handling
 
-The trusted patient-creation (and credential-reset) Edge Functions must **avoid revealing information about unrelated patients**. For conflicts such as:
+The trusted patient-creation, credential-reset, and email-correction Edge Functions must **avoid revealing information about unrelated patients**. For conflicts such as:
 
 - email already in use
 - generated identifier conflict
@@ -344,9 +429,24 @@ The trusted patient-creation (and credential-reset) Edge Functions must **avoid 
 
 they return **appropriately generic errors** to the therapist client. They must never expose another patient's identity or clinical information.
 
+The client may receive **safe error categories**, such as:
+
+- "Could not create patient. Check the details or try again."
+- "Unable to complete the account operation."
+
+A **correlation/request identifier** may be returned for troubleshooting.
+
+Detailed internal errors:
+
+- remain **server-side**
+- must **not** reveal unrelated patient information
+- must **never** contain plaintext passwords
+
+Perfect timing-attack mitigation (e.g. uniform response times for "email already in use") is **not** attempted in the capstone MVP; it is a **future hardening concern**.
+
 ### Rate limiting
 
-Patient account creation and temporary-credential reset operations must eventually be **rate-limited**, to reduce abuse, accidental loops, and automated account creation. The exact numeric limits are an **implementation decision**.
+Patient account creation, temporary-credential reset, and pre-onboarding email correction must eventually be **rate-limited**, to reduce abuse, accidental loops, and automated account creation. The exact numeric limits are an **implementation decision**.
 
 ### Idempotency and failure handling
 
@@ -363,6 +463,8 @@ Patient creation touches several resources:
 
 The idempotency and compensation logic is **not implemented yet**.
 
+**Storage:** idempotency and rate limiting are **backend/Edge Function infrastructure concerns**. **No idempotency or rate-limit table is added to the clinical MVP schema in Phase 1B.** If persistent infrastructure storage is required during implementation, it will be designed separately.
+
 ### Accepted MVP security limitation: therapist knows the temporary password
 
 Because the therapist temporarily receives the initial password, the therapist could **theoretically impersonate the patient** before the patient replaces it.
@@ -373,6 +475,8 @@ MIRA mitigates this in the MVP by:
 - short expiration
 - blocking normal clinical access while `must_change_password = true`
 - requiring password replacement
+- revoking other sessions when the patient replaces the password or a replacement credential is issued
+- limiting reset and email correction to the creating therapist, and only before onboarding is complete
 - auditing issuance/reset in the future
 
 This remains an **accepted prototype limitation**. A production system should prefer **patient-controlled activation/invite credentials** so staff never know a usable patient password.
@@ -391,8 +495,8 @@ This remains an **accepted prototype limitation**. A production system should pr
 | `full_name`  | text        | Required for all roles (not nullable). For patients, supplied by the therapist at creation. |
 | `role`       | enum/text   | Required. Allowed values: `patient`, `therapist`, `kiosk`. Canonical role source. |
 | `avatar_url` | text        | Nullable. |
-| `must_change_password` | boolean | Initial patient value: `true`. Set to `false` only by the trusted MIRA password-change flow. Enforced server-side. |
-| `temporary_password_expires_at` | timestamptz | Nullable. Initial patient value: ~24 hours after issuance. Updated by the trusted credential-reset flow; may become `NULL` once onboarding is complete. |
+| `must_change_password` | boolean | Initial patient value: `true`. Set to `false` only by the trusted MIRA password-change flow. Enforced server-side. Therapist/kiosk provisioning default: `false`. |
+| `temporary_password_expires_at` | timestamptz | Nullable. Initial patient value: ~24 hours after issuance. Updated by the trusted credential-reset flow; may become `NULL` once onboarding is complete. Enforced by MIRA, not by Supabase Auth. Therapist/kiosk provisioning default: `NULL`. |
 | `profile_completed_at` | timestamptz | Nullable. Initial patient value: `NULL`. Set when the patient has reviewed/confirmed their profile. |
 | `created_at` | timestamptz | `default now()`. |
 | `updated_at` | timestamptz | `default now()`, automatically maintained. |
@@ -422,7 +526,9 @@ This remains an **accepted prototype limitation**. A production system should pr
 | `profile_id`     | UUID        | Required. Unique. Foreign key → `profiles.id` (profile must have `role = 'patient'`). |
 | `patient_code`   | text        | Required. Unique. **Generated by the backend**; opaque, no personal information. Example: `P-7K4Q2M`. |
 | `condition_type` | enum/text   | Required. Allowed values: `lower_back_pain`, `stroke`, `parkinsons`. |
+| `created_by_therapist_id` | UUID | Foreign key → `therapists.id`. Required for therapist-created patients. Records which therapist created the patient account. |
 | `created_at`     | timestamptz | `default now()`. |
+| `updated_at`     | timestamptz | `default now()`, automatically maintained. |
 
 **`condition_type` UI labels**
 
@@ -451,6 +557,8 @@ This remains an **accepted prototype limitation**. A production system should pr
 - `condition_type` must **not** automatically determine exercise assignment. Exercise assignments are made by the therapist (see [`assignments`](#6-assignments)).
 - `condition_type` is supplied by the therapist during [Patient Onboarding](#patient-onboarding); `patient_code` is generated by the backend (see [Patient code generation](#patient-code-generation)). The patient may **not** change either field.
 - `condition_type` remains controlled by the authorized clinical side: an actively assigned therapist may change it only through a trusted clinical operation (see [Condition type changes](#condition-type-changes)).
+- `created_by_therapist_id` identifies the **creating therapist**, the only therapist permitted to perform onboarding credential reset or pre-onboarding email correction (see [Creating therapist and credential management](#creating-therapist-and-credential-management)). It does **not** by itself grant clinical access; clinical access always comes from an active `therapist_patients` relationship.
+- `updated_at` is needed because `condition_type` and other authorized patient-record changes can occur after creation. Detailed old/new change history remains part of [future auditing](#future-audit-requirements).
 - The kiosk does **not** receive ordinary read access to this table (see [Kiosk Data Access](#kiosk-data-access)).
 
 ---
@@ -745,7 +853,7 @@ Database write using trusted server credentials
 
 Planned operations (names illustrative, not final) include: start a rehab session, update session exercise state, complete/cancel a rehab session, and submit scores + AI feedback.
 
-Other planned trusted Edge Functions (not kiosk-facing) include **patient creation** and **temporary-credential reset** by an authenticated therapist, the **patient password change** flow, and therapist **`condition_type` changes** (see [Patient Onboarding](#patient-onboarding)). They follow the same trusted backend security rules below, adapted to the caller's role, and must be rate-limited, retry-safe, and return generic errors where they could otherwise reveal unrelated patients.
+Other planned trusted Edge Functions (not kiosk-facing) include **patient creation** by an authenticated therapist, **onboarding temporary-credential reset** and **pre-onboarding email correction** by the creating therapist only, the **patient password change** flow, and therapist **`condition_type` changes** (see [Patient Onboarding](#patient-onboarding)). They follow the same trusted backend security rules below, adapted to the caller's role, and must be rate-limited, retry-safe, and return generic errors where they could otherwise reveal unrelated patients.
 
 ### Trusted scoring path
 
@@ -888,6 +996,7 @@ Only **currently active** therapist relationships are returned.
 
 - **`auth.users` → `profiles`** (one-to-one): every authenticated user has exactly one profile, whose `id` equals the `auth.users.id`. The profile's `role` is the canonical role: patient, therapist, or kiosk.
 - **`profiles` → `patients`** (one-to-one): a profile with role `patient` has one `patients` row, linked by the unique `profile_id`.
+- **`therapists` → `patients`** (one-to-many, via `created_by_therapist_id`): records which therapist created each patient account. It governs onboarding credential management only, not clinical access.
 - **`profiles` → `therapists`** (one-to-one): a profile with role `therapist` has one `therapists` row, linked by the unique `profile_id`.
 - **`profiles` → `devices`** (one-to-one): a profile with role `kiosk` has one `devices` row, linked by the unique `profile_id`.
 - **`therapists` ↔ `patients`** (many-to-many via `therapist_patients`): a therapist may be linked to many patients and a patient to many therapists. Only **active** relationships grant access; ended relationships are kept as history. This table is the single source of truth for therapist access.
@@ -907,11 +1016,11 @@ Intended access for the MVP. All rules are to be enforced by Supabase Auth, expl
 
 Legend: **R** = read · **C** = create · **U** = update · **—** = no access · **EF** = only via a trusted Edge Function. **No client role has delete permission on clinical records.**
 
-**Patient access below applies only after onboarding is complete** (`must_change_password = false`, required email verification done, profile onboarding completed where appropriate). Until then a patient may access only their own minimal profile/onboarding state and the onboarding flows (see [Server-side onboarding restriction](#server-side-onboarding-restriction)).
+**Patient access below applies only after onboarding is complete** — all of `must_change_password = false`, required email verification complete, and `profile_completed_at IS NOT NULL` (checked server-side, e.g. via `is_patient_fully_onboarded()`). Until then a patient may access only their own minimal profile/onboarding state and the onboarding flows (see [Server-side onboarding restriction](#server-side-onboarding-restriction)).
 
 | Table | Patient | Therapist | Kiosk | Anonymous |
 |---|---|---|---|---|
-| `profiles` | R own; U own permitted non-clinical fields (`full_name`, `avatar_url`) — **not** `role`, `must_change_password`, or `temporary_password_expires_at` | R own; R names of actively linked patients; C patient profiles and credential reset **EF only** | R own | — |
+| `profiles` | R own; U own permitted non-clinical fields (`full_name`, `avatar_url`) — **not** `role`, `must_change_password`, or `temporary_password_expires_at` | R own; R names of actively linked patients; C patient profiles **EF only**; onboarding credential reset / email correction **EF only, creating therapist only, onboarding incomplete only** | R own | — |
 | `patients` | R own (cannot change `patient_code` or `condition_type`) | R actively linked patients only; C **EF only** (patient-creation flow); U `condition_type` **EF only** while actively assigned | — (restricted function only) | — |
 | `therapists` | — (restricted function for own therapist's name) | R own | — | — |
 | `therapist_patients` | — (restricted function) | R own relationships; initial link to a newly created patient **EF only** | — | — |
@@ -928,9 +1037,9 @@ Legend: **R** = read · **C** = create · **U** = update · **—** = no access 
 
 **Can read:** own profile · own patient record · own assignments · own rehab sessions · own session exercises · own scores · own AI feedback · exercise library · currently assigned therapist's display name (via restricted function)
 
-**During onboarding (`must_change_password = true` or onboarding incomplete):** only own minimal profile/onboarding state · the password replacement flow · email verification where required · profile confirmation/completion. **No** assignments, rehab sessions, scores, AI feedback, kiosk pairing, session creation, therapist notes, or other clinical actions.
+**During onboarding (any normal-access requirement missing):** only own minimal profile/onboarding state · the password replacement flow · email verification where required · profile confirmation/completion. **No** assignments, rehab sessions, scores, AI feedback, kiosk pairing, session creation, therapist notes, or other clinical actions.
 
-**Can (after onboarding):** update permitted non-clinical fields of their own profile (e.g. correct `full_name`, `avatar_url`) · change their own password through the controlled MIRA password-change flow
+**Can (after onboarding):** update permitted non-clinical fields of their own profile (e.g. correct `full_name`, `avatar_url`) · recover a forgotten password through the supported secure Supabase Auth recovery flow (patient-controlled) · change their login email as a future patient-controlled account-security operation
 
 **May eventually:** create a rehab session for themselves where allowed (without setting `device_id`) · confirm kiosk pairing from mobile
 
@@ -940,9 +1049,9 @@ Legend: **R** = read · **C** = create · **U** = update · **—** = no access 
 
 **Can read:** own profile · only patients with an active `therapist_patients` relationship · those patients' assignments, rehab sessions, session exercises, scores, and AI feedback · private therapist notes for those patients (including historical notes) **only while actively assigned** · exercise library
 
-**Can:** request creation of a new patient through the trusted patient-creation Edge Function, providing the patient's `full_name`, email, and `condition_type` (the backend generates `patient_code` and creates the active `therapist_patients` link between the creating therapist and the new patient) · request a replacement temporary credential for an actively linked patient through the trusted reset Edge Function · request a `condition_type` change for an actively linked patient through the trusted clinical operation · create assignments only for actively linked patients · deactivate and replace assignments when prescriptions change · create therapist notes while actively assigned · update their own therapist notes while still actively assigned
+**Can:** request creation of a new patient through the trusted patient-creation Edge Function, providing the patient's `full_name`, email, and `condition_type` (the backend generates `patient_code` and creates the active `therapist_patients` link between the creating therapist and the new patient) · **as the creating therapist only, and only while the patient's onboarding is incomplete:** request a replacement temporary credential or a correction of a mistyped patient email through trusted Edge Functions · request a `condition_type` change for an actively linked patient through the trusted clinical operation · create assignments only for actively linked patients · deactivate and replace assignments when prescriptions change · create therapist notes while actively assigned · update their own therapist notes while still actively assigned
 
-**Cannot:** choose the patient's permanent password · read the patient's final password · choose `patient_code` · directly update `patients` rows · persist, log, or cache a temporary password · set arbitrary roles · create therapist or kiosk accounts through the patient-creation flow · directly create Auth users from the client or use Auth Admin APIs · access unassigned or formerly assigned patients · read notes (even their own) after the relationship becomes inactive · create or modify AI-generated scores · change user roles · otherwise change therapist-patient relationships · browse unrelated devices · delete clinical records
+**Cannot:** choose the patient's permanent password · read the patient's final password · reset credentials or change the login email of a patient they did not create (ordinary assignment grants no credential-management permission) · reset or learn a patient password, or change a patient's login email, after onboarding is complete · choose `patient_code` · directly update `patients` rows · persist, log, or cache a temporary password · set arbitrary roles · create therapist or kiosk accounts through the patient-creation flow · directly create Auth users from the client or use Auth Admin APIs · access unassigned or formerly assigned patients · read notes (even their own) after the relationship becomes inactive · create or modify AI-generated scores · change user roles · otherwise change therapist-patient relationships · browse unrelated devices · delete clinical records
 
 ### Kiosk
 
@@ -1015,6 +1124,7 @@ active  -> skipped
 - A `therapist_notes` author is **currently authorized** (active relationship) for that rehab session's patient.
 - `scores` / `feedback` creation belongs to the correct rehab session and device, via the trusted scoring path.
 - `patients`, `therapists`, and `devices` rows correspond to profiles with the matching `role`.
+- For therapist-created patients, `patients.created_by_therapist_id` equals the authenticated therapist who called the patient-creation function, and that therapist receives the initial active `therapist_patients` relationship.
 
 ---
 
@@ -1082,6 +1192,9 @@ The audit system is **not** being built yet. A later phase should record importa
 - first-login password completion
 - patient email verification/onboarding completion
 - `condition_type` changes
+- pre-onboarding email correction
+- failed and successful onboarding credential reset
+- session revocation related to credential changes
 
 Audit records should identify who did what and when, without copying health data contents into the audit log (see [security.md](security.md) §11). **Audit entries must never contain plaintext passwords** (temporary or permanent).
 
