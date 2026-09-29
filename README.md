@@ -47,7 +47,9 @@ MIRA handles rehabilitation and health-related information, so security is a des
 
 - All patient data access will be protected by **Supabase Row Level Security (RLS)**.
 - Patients may access **only their own** records; therapists may access **only patients explicitly assigned to them**.
-- The Supabase **`service_role` key must never appear in any client application** (mobile or kiosk).
+- Client applications (mobile and kiosk) use only the Supabase **publishable key**. A Supabase **secret key** is used only by trusted backend components, if one is ever required.
+- **No secret key or service-role access may ever appear in the Expo or Vite clients.**
+- `anon` and `service_role` are **legacy** Supabase key types. New MIRA client code uses publishable keys; new trusted backend code uses secret keys.
 - Raw camera/video recordings are **not stored by default**.
 - Only the **minimum necessary** health-related data is collected.
 

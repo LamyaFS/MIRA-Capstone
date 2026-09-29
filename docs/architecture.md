@@ -56,8 +56,21 @@ Both the mobile app and the kiosk connect to the **same Supabase project**, but 
 
 Key principles:
 
-- **Authorization is enforced by Supabase RLS**, not by the client. Both apps use only the anon key plus the user's session; neither holds the `service_role` key.
+- **Authorization is enforced by Supabase Auth, database grants, and RLS**, not by the client.
 - The kiosk must not be able to browse or list patient data beyond the active session.
 - Any privileged operation (e.g. therapist-patient assignment) goes through a controlled server-side path.
+
+## Supabase API Keys
+
+| Component | Key | Variables |
+|---|---|---|
+| Mobile App (Expo) | **Publishable key** + user session | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` |
+| Robot Kiosk (Vite) | **Publishable key** + user session | `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` |
+| Trusted backend (e.g. Edge Functions), only if ever required | **Secret key** | Server-side secret store only, never in a client `.env` |
+
+- The publishable key is client-safe: it is a public identifier, and data is protected by Auth, grants, and RLS.
+- A secret key bypasses RLS. It is used only by trusted backend components, and only if one is ever required.
+- **No secret key or service-role access may ever appear in the Expo or Vite clients.**
+- `anon` and `service_role` are **legacy** Supabase key types. New MIRA client code uses publishable keys, and new trusted backend code uses secret keys.
 
 See [security.md](security.md) and [privacy.md](privacy.md) for the full requirements.

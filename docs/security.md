@@ -10,7 +10,7 @@ MIRA processes rehabilitation and health-related information. These guidelines d
 
 Every user, component, and key receives only the minimum access required for its task.
 
-- Clients (mobile, kiosk) use only the Supabase **anon** key plus the signed-in user's session.
+- Clients (mobile, kiosk) use only the Supabase **publishable** key plus the signed-in user's session.
 - Database roles and RLS policies grant the narrowest possible read/write access per table and per operation (`SELECT`, `INSERT`, `UPDATE`, `DELETE` are granted separately, never blanket-allowed).
 - The kiosk is granted only what it needs to display and record an exercise session — not general database access.
 - Privileged operations (e.g. assigning a therapist to a patient) are performed through controlled server-side paths, not directly from clients.
@@ -60,19 +60,35 @@ Authentication proves *who* a user is; authorization decides *what* they may acc
 - Server-side secrets are stored in the appropriate secret store (e.g. Supabase Edge Function secrets, CI secrets).
 - If a secret is ever committed, it must be treated as compromised and **rotated immediately** — deleting it from Git history is not sufficient.
 
-## 8. `service_role` Restrictions
+## 8. Supabase API Keys and Secret Key Restrictions
 
-The Supabase `service_role` key **bypasses all Row Level Security**.
+MIRA uses Supabase's current API key model:
+
+| Key | Format | Where it may be used |
+|---|---|---|
+| **Publishable key** | `sb_publishable_...` | Client-safe. Mobile app and kiosk. |
+| **Secret key** | `sb_secret_...` | **Trusted backend only** (e.g. Edge Functions). Never in any client. |
+
+- The **publishable key** is a public identifier, not a secret. Holding it grants only the permissions of the `anon` / `authenticated` database roles, so data security depends on **Supabase Auth + database grants + RLS**.
+- A **secret key bypasses all Row Level Security** and has full access to the database.
+- **Legacy `anon` and `service_role` JWT keys must not be used in new MIRA code.** Use the publishable and secret keys instead. The legacy `service_role` key has the same power as a secret key and follows every restriction below.
+
+Secret key (and legacy `service_role`) restrictions:
 
 - It must **never** be included in the mobile app, the kiosk, or any code shipped to a client device.
-- It must **never** be placed in `EXPO_PUBLIC_*`, `VITE_*`, or any other client-exposed variable.
-- It may be used only in trusted server-side environments (e.g. Edge Functions, admin scripts run locally by developers), and only when unavoidable.
+- It must **never** be shipped in an Expo or Vite bundle, and must **never** be placed in `EXPO_PUBLIC_*`, `VITE_*`, or any other client-exposed variable.
+- It must **never** be stored in this repository, including `.env.example`, `supabase/config.toml`, docs, or tests.
+- It may be used only in trusted server-side environments (e.g. Edge Function secrets), and only when unavoidable.
+- If a secret key is ever exposed, revoke and replace it in the Supabase dashboard immediately.
 
 ## 9. Secure Environment Variables
 
-- `EXPO_PUBLIC_*` (and `VITE_*` for the kiosk) values are **embedded in the client bundle** and are publicly readable.
-- Only client-safe values (Supabase URL, anon key) may use these prefixes.
-- The anon key is safe to expose **only because RLS protects the data**.
+- `EXPO_PUBLIC_*` values are **shipped in the Expo mobile app** and `VITE_*` values are **shipped in the Vite kiosk app**. Both are publicly readable by anyone with the bundle.
+- Only the **Supabase Project URL** and **publishable key** may use these prefixes:
+  - Mobile: `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+  - Kiosk: `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`
+- The publishable key is safe to expose **only because Auth, grants, and RLS protect the data**.
+- Real values belong only in git-ignored local `.env` files, never in `.env.example`.
 - Separate Supabase projects/keys should be used for development and any future real deployment.
 
 ## 10. Input Validation
@@ -137,7 +153,8 @@ Use opaque identifiers when logging is necessary, and disable verbose debug logg
 - [ ] No secrets or real patient data added to the repository
 - [ ] RLS enabled on any new table containing user/patient data
 - [ ] RLS policies tested for both allowed and denied access
-- [ ] No `service_role` usage in client code
+- [ ] No secret key (or legacy `service_role` key) in client code or Expo/Vite bundles
+- [ ] Clients use only the publishable key, not legacy `anon` keys
 - [ ] Inputs validated and constrained at the database level
 - [ ] No sensitive data written to logs or error messages
 - [ ] Only necessary data collected
