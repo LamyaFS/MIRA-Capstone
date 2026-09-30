@@ -1,0 +1,483 @@
+// MIRA — development-only demo user seeding / verification.
+//
+//   npm run seed:demo     create or repair the two synthetic demo accounts
+//   npm run verify:demo   read-only check of the demo accounts
+//
+// SAFETY
+// * Trusted developer tool: uses the Supabase SERVER secret key from the local,
+//   git-ignored scripts/seed.env. Never use this key in mobile/ or any client.
+// * Seeding requires MIRA_ALLOW_DEMO_SEED=true, otherwise nothing is changed.
+// * Only ever touches the two fixed synthetic @example.com accounts below.
+// * Idempotent: re-running never duplicates accounts, rows or assignments,
+//   and never deletes anything.
+// * Uses MIRA's own rules: patients are provisioned through
+//   public.provision_patient_account (backend-generated patient_code, active
+//   therapist link), and all constraints/triggers stay in force.
+// * Never prints passwords, tokens, keys or internal UUIDs.
+
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+
+// ---------------------------------------------------------------------------
+// Fixed synthetic demo data (development only)
+// ---------------------------------------------------------------------------
+
+// Demo passwords are NOT stored in the repository: they come from the
+// git-ignored scripts/seed.env (MIRA_DEMO_THERAPIST_PASSWORD /
+// MIRA_DEMO_PATIENT_PASSWORD), because the demo therapist can create patients
+// on the hosted project.
+const THERAPIST = {
+  email: 'mira.therapist.demo@example.com',
+  passwordEnv: 'MIRA_DEMO_THERAPIST_PASSWORD',
+  fullName: 'Dr. Sara Demo',
+} as const;
+
+const PATIENT = {
+  email: 'mira.patient.demo@example.com',
+  passwordEnv: 'MIRA_DEMO_PATIENT_PASSWORD',
+  fullName: 'Ahmed Demo',
+  conditionType: 'lower_back_pain',
+} as const;
+
+// Minimum strength for the demo passwords (never printed).
+function demoPassword(envName: string): string {
+  const value = process.env[envName] ?? '';
+  if (value.length < 10) fail(`Set ${envName} (at least 10 characters) in scripts/seed.env.`);
+  return value;
+}
+
+const DEMO_ASSIGNMENTS = [
+  { code: 'E1', sets: 2, repetitions: 5, frequency: 'Daily' },
+  { code: 'E3', sets: 2, repetitions: 5, frequency: 'Daily' },
+  { code: 'E5', sets: 3, repetitions: 8, frequency: '3 times per week' },
+] as const;
+
+// ---------------------------------------------------------------------------
+// Output helpers (no sensitive values are ever passed to these)
+// ---------------------------------------------------------------------------
+
+type Outcome = 'created' | 'already existed' | 'updated' | 'replaced';
+
+function report(item: string, outcome: Outcome): void {
+  console.log(`  ${outcome.padEnd(15)} ${item}`);
+}
+
+class SeedError extends Error {}
+
+function fail(message: string): never {
+  throw new SeedError(message);
+}
+
+function dbError(step: string, error: { code?: string; message?: string } | null): never {
+  fail(`${step} failed${error?.code ? ` (${error.code})` : ''}${error?.message ? `: ${error.message}` : ''}`);
+}
+
+// ---------------------------------------------------------------------------
+// Configuration
+// ---------------------------------------------------------------------------
+
+function createAdminClient(): SupabaseClient {
+  const url = process.env.SUPABASE_URL;
+  // Prefer the new secret key; accept the legacy service_role key.
+  const key = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!url || !key) {
+    fail('Set SUPABASE_URL and SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) in scripts/seed.env.');
+  }
+  if (key.startsWith('sb_publishable_')) {
+    fail('A publishable key cannot seed accounts. Use the server secret key (never in mobile/).');
+  }
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Auth users
+// ---------------------------------------------------------------------------
+
+async function findAuthUser(admin: SupabaseClient, email: string): Promise<User | null> {
+  const perPage = 1000;
+  for (let page = 1; ; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage });
+    if (error) dbError('List Auth users', { code: error.code, message: error.message });
+    const match = data.users.find((user) => user.email?.toLowerCase() === email);
+    if (match) return match;
+    if (data.users.length < perPage) return null;
+  }
+}
+
+// Creates the demo Auth user (email confirmed for development), or reuses the
+// existing one and re-applies the fixed demo password + confirmation.
+async function ensureAuthUser(
+  admin: SupabaseClient,
+  account: { email: string; passwordEnv: string },
+  label: string,
+): Promise<User> {
+  const password = demoPassword(account.passwordEnv);
+  const existing = await findAuthUser(admin, account.email);
+  if (!existing) {
+    const { data, error } = await admin.auth.admin.createUser({
+      email: account.email,
+      password,
+      email_confirm: true, // development-only: demo inboxes do not exist
+    });
+    if (error || !data.user) dbError(`Create ${label} Auth user`, error);
+    report(`${label} Auth user`, 'created');
+    return data.user;
+  }
+
+  const { error } = await admin.auth.admin.updateUserById(existing.id, {
+    password,
+    email_confirm: true,
+  });
+  if (error) dbError(`Update ${label} Auth user`, error);
+  report(`${label} Auth user (demo password + email confirmation re-applied)`, 'already existed');
+  return existing;
+}
+
+// ---------------------------------------------------------------------------
+// Therapist
+// ---------------------------------------------------------------------------
+
+async function ensureTherapist(admin: SupabaseClient, user: User): Promise<string> {
+  const { data: profile, error: profileError } = await admin
+    .from('profiles')
+    .select('role, must_change_password, temporary_password_expires_at, profile_completed_at')
+    .eq('id', user.id)
+    .maybeSingle();
+  if (profileError) dbError('Read therapist profile', profileError);
+
+  if (!profile) {
+    const { error } = await admin.from('profiles').insert({
+      id: user.id,
+      full_name: THERAPIST.fullName,
+      role: 'therapist',
+      must_change_password: false,
+      temporary_password_expires_at: null,
+      profile_completed_at: new Date().toISOString(),
+    });
+    if (error) dbError('Create therapist profile', error);
+    report('Therapist profile', 'created');
+  } else {
+    if (profile.role !== 'therapist') {
+      fail(`The demo therapist email is linked to a "${profile.role}" profile. Aborting without changes.`);
+    }
+    if (profile.must_change_password || profile.temporary_password_expires_at || !profile.profile_completed_at) {
+      const { error } = await admin
+        .from('profiles')
+        .update({
+          must_change_password: false,
+          temporary_password_expires_at: null,
+          profile_completed_at: profile.profile_completed_at ?? new Date().toISOString(),
+        })
+        .eq('id', user.id);
+      if (error) dbError('Update therapist profile', error);
+      report('Therapist profile', 'updated');
+    } else {
+      report('Therapist profile', 'already existed');
+    }
+  }
+
+  const { data: therapist, error: therapistError } = await admin
+    .from('therapists')
+    .select('id')
+    .eq('profile_id', user.id)
+    .maybeSingle();
+  if (therapistError) dbError('Read therapists row', therapistError);
+  if (therapist) {
+    report('Therapists row', 'already existed');
+    return therapist.id as string;
+  }
+
+  const { data: created, error: insertError } = await admin
+    .from('therapists')
+    .insert({ profile_id: user.id })
+    .select('id')
+    .single();
+  if (insertError) dbError('Create therapists row', insertError);
+  report('Therapists row', 'created');
+  return created.id as string;
+}
+
+// ---------------------------------------------------------------------------
+// Patient
+// ---------------------------------------------------------------------------
+
+async function ensurePatient(
+  admin: SupabaseClient,
+  user: User,
+  therapistUser: User,
+  therapistId: string,
+): Promise<string> {
+  const { data: profile, error: profileError } = await admin
+    .from('profiles')
+    .select('role')
+    .eq('id', user.id)
+    .maybeSingle();
+  if (profileError) dbError('Read patient profile', profileError);
+
+  if (!profile) {
+    // Same backend-safe mechanism as the create-patient Edge Function:
+    // profile + patients row (opaque generated code) + active therapist link.
+    const { error } = await admin.rpc('provision_patient_account', {
+      p_auth_user_id: user.id,
+      p_therapist_profile_id: therapistUser.id,
+      p_full_name: PATIENT.fullName,
+      p_condition_type: PATIENT.conditionType,
+    });
+    if (error) dbError('Provision patient', error);
+    report('Patient profile + patients row + therapist link (provision_patient_account)', 'created');
+  } else if (profile.role !== 'patient') {
+    fail(`The demo patient email is linked to a "${profile.role}" profile. Aborting without changes.`);
+  } else {
+    report('Patient profile', 'already existed');
+  }
+
+  const { data: patient, error: patientError } = await admin
+    .from('patients')
+    .select('id, created_by_therapist_id')
+    .eq('profile_id', user.id)
+    .maybeSingle();
+  if (patientError) dbError('Read patients row', patientError);
+  if (!patient) fail('The demo patient profile exists without a patients row. Resolve manually; nothing else was changed.');
+  if (patient.created_by_therapist_id !== therapistId) {
+    fail('The demo patient was created by a different therapist. Aborting without further changes.');
+  }
+
+  // Development shortcut: mark onboarding complete (password is the fixed demo
+  // password; email confirmed above). Values satisfy all profile constraints.
+  const { data: state, error: stateError } = await admin
+    .from('profiles')
+    .select('must_change_password, temporary_password_expires_at, profile_completed_at')
+    .eq('id', user.id)
+    .single();
+  if (stateError) dbError('Read patient onboarding state', stateError);
+  if (state.must_change_password || state.temporary_password_expires_at || !state.profile_completed_at) {
+    const { error } = await admin
+      .from('profiles')
+      .update({
+        must_change_password: false,
+        temporary_password_expires_at: null,
+        profile_completed_at: state.profile_completed_at ?? new Date().toISOString(),
+      })
+      .eq('id', user.id);
+    if (error) dbError('Complete patient onboarding', error);
+    report('Patient onboarding state (fully onboarded)', 'updated');
+  } else {
+    report('Patient onboarding state (fully onboarded)', 'already existed');
+  }
+
+  // Active relationship (normally created by provisioning).
+  const { data: link, error: linkError } = await admin
+    .from('therapist_patients')
+    .select('id')
+    .eq('therapist_id', therapistId)
+    .eq('patient_id', patient.id)
+    .eq('is_active', true)
+    .maybeSingle();
+  if (linkError) dbError('Read therapist-patient link', linkError);
+  if (link) {
+    report('Active therapist-patient link', 'already existed');
+  } else {
+    const { error } = await admin
+      .from('therapist_patients')
+      .insert({ therapist_id: therapistId, patient_id: patient.id });
+    if (error) dbError('Create therapist-patient link', error);
+    report('Active therapist-patient link', 'created');
+  }
+
+  return patient.id as string;
+}
+
+// ---------------------------------------------------------------------------
+// Assignments
+// ---------------------------------------------------------------------------
+
+async function ensureAssignments(admin: SupabaseClient, patientId: string, therapistId: string): Promise<void> {
+  for (const wanted of DEMO_ASSIGNMENTS) {
+    const { data: exercise, error: exerciseError } = await admin
+      .from('exercises')
+      .select('id, name')
+      .eq('code', wanted.code)
+      .eq('is_active', true)
+      .maybeSingle();
+    if (exerciseError) dbError(`Read exercise ${wanted.code}`, exerciseError);
+    if (!exercise) fail(`Active exercise ${wanted.code} not found. Were the exercise migrations applied?`);
+
+    const label = `Assignment ${wanted.code} ${exercise.name}`;
+    const { data: existing, error: existingError } = await admin
+      .from('assignments')
+      .select('id, sets, repetitions, frequency, instructions')
+      .eq('patient_id', patientId)
+      .eq('therapist_id', therapistId)
+      .eq('exercise_id', exercise.id)
+      .eq('is_active', true)
+      .maybeSingle();
+    if (existingError) dbError(`Read ${label}`, existingError);
+
+    if (
+      existing &&
+      existing.sets === wanted.sets &&
+      existing.repetitions === wanted.repetitions &&
+      existing.frequency === wanted.frequency &&
+      existing.instructions === null
+    ) {
+      report(label, 'already existed');
+      continue;
+    }
+
+    // Prescriptions are immutable: deactivate the differing one, then insert.
+    if (existing) {
+      const { error } = await admin.from('assignments').update({ is_active: false }).eq('id', existing.id);
+      if (error) dbError(`Deactivate outdated ${label}`, error);
+    }
+    const { error } = await admin.from('assignments').insert({
+      patient_id: patientId,
+      therapist_id: therapistId,
+      exercise_id: exercise.id,
+      sets: wanted.sets,
+      repetitions: wanted.repetitions,
+      frequency: wanted.frequency,
+    });
+    if (error) dbError(`Create ${label}`, error);
+    report(label, existing ? 'replaced' : 'created');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Verify (read-only)
+// ---------------------------------------------------------------------------
+
+async function verify(admin: SupabaseClient): Promise<boolean> {
+  let ok = true;
+  const check = (label: string, passed: boolean) => {
+    console.log(`  ${passed ? 'PASS' : 'FAIL'}  ${label}`);
+    if (!passed) ok = false;
+  };
+
+  console.log('Therapist');
+  const therapistUser = await findAuthUser(admin, THERAPIST.email);
+  check('Auth user exists', Boolean(therapistUser));
+  check('Email confirmed', Boolean(therapistUser?.email_confirmed_at));
+  let therapistId: string | null = null;
+  if (therapistUser) {
+    const { data: profile } = await admin.from('profiles').select('role').eq('id', therapistUser.id).maybeSingle();
+    check('Profile role = therapist', profile?.role === 'therapist');
+    const { data: therapist } = await admin.from('therapists').select('id').eq('profile_id', therapistUser.id).maybeSingle();
+    check('Therapists row exists', Boolean(therapist));
+    therapistId = (therapist?.id as string | undefined) ?? null;
+  }
+
+  console.log('Patient');
+  const patientUser = await findAuthUser(admin, PATIENT.email);
+  check('Auth user exists', Boolean(patientUser));
+  check('Email confirmed', Boolean(patientUser?.email_confirmed_at));
+  if (patientUser) {
+    const { data: profile } = await admin
+      .from('profiles')
+      .select('role, must_change_password, temporary_password_expires_at, profile_completed_at')
+      .eq('id', patientUser.id)
+      .maybeSingle();
+    check('Profile role = patient', profile?.role === 'patient');
+    check(
+      'Fully onboarded (email confirmed, password replaced, profile completed)',
+      Boolean(patientUser.email_confirmed_at) &&
+        profile?.must_change_password === false &&
+        profile?.temporary_password_expires_at === null &&
+        Boolean(profile?.profile_completed_at),
+    );
+
+    const { data: patient } = await admin
+      .from('patients')
+      .select('id, patient_code, condition_type, created_by_therapist_id')
+      .eq('profile_id', patientUser.id)
+      .maybeSingle();
+    check('Patients row exists', Boolean(patient));
+    if (patient) {
+      console.log(`        patient_code ${patient.patient_code}, condition ${patient.condition_type}`);
+      check('Created by the demo therapist', patient.created_by_therapist_id === therapistId);
+
+      const { data: link } = await admin
+        .from('therapist_patients')
+        .select('id')
+        .eq('patient_id', patient.id)
+        .eq('therapist_id', therapistId ?? '')
+        .eq('is_active', true)
+        .maybeSingle();
+      check('Active link to the demo therapist', Boolean(link));
+
+      const { data: assignments } = await admin
+        .from('assignments')
+        .select('sets, repetitions, frequency, exercise:exercises(code)')
+        .eq('patient_id', patient.id)
+        .eq('is_active', true);
+      for (const wanted of DEMO_ASSIGNMENTS) {
+        const found = (assignments ?? []).some((row) => {
+          const embedded = Array.isArray(row.exercise) ? row.exercise[0] : row.exercise;
+          return (
+            (embedded as { code?: string } | null)?.code === wanted.code &&
+            row.sets === wanted.sets &&
+            row.repetitions === wanted.repetitions &&
+            row.frequency === wanted.frequency
+          );
+        });
+        check(`Active assignment ${wanted.code} (${wanted.sets} x ${wanted.repetitions}, ${wanted.frequency})`, found);
+      }
+    }
+  }
+
+  return ok;
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+async function seed(admin: SupabaseClient): Promise<void> {
+  console.log('Therapist');
+  const therapistUser = await ensureAuthUser(admin, THERAPIST, 'Therapist');
+  const therapistId = await ensureTherapist(admin, therapistUser);
+
+  console.log('Patient');
+  const patientUser = await ensureAuthUser(admin, PATIENT, 'Patient');
+  const patientId = await ensurePatient(admin, patientUser, therapistUser, therapistId);
+
+  console.log('Assignments');
+  await ensureAssignments(admin, patientId, therapistId);
+}
+
+async function main(): Promise<void> {
+  const mode = process.argv[2];
+  if (mode !== 'seed' && mode !== 'verify') {
+    fail('Usage: seed-demo-users.mts <seed|verify>');
+  }
+
+  if (mode === 'seed' && process.env.MIRA_ALLOW_DEMO_SEED !== 'true') {
+    console.error(
+      'Refusing to seed: set MIRA_ALLOW_DEMO_SEED=true (development projects only). No changes were made.',
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const admin = createAdminClient();
+
+  if (mode === 'seed') {
+    demoPassword(THERAPIST.passwordEnv);
+    demoPassword(PATIENT.passwordEnv);
+    console.log('MIRA demo seed (synthetic development accounts only)\n');
+    await seed(admin);
+    console.log('\nDone. Run "npm run verify:demo" to check the result.');
+    return;
+  }
+
+  console.log('MIRA demo verification (read-only)\n');
+  const ok = await verify(admin);
+  console.log(ok ? '\nAll checks passed.' : '\nSome checks failed.');
+  if (!ok) process.exitCode = 1;
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof SeedError ? `Error: ${error.message}` : 'Unexpected error. No secrets were printed.');
+  process.exitCode = 1;
+});
