@@ -1,18 +1,28 @@
 import type { ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
 
 interface Props {
   children: ReactNode;
-  // Screens inside a tab navigator already have a header; skip the top inset.
+  // Screens under a navigator header or above a tab bar need fewer insets.
   edges?: Edge[];
   scroll?: boolean;
   centered?: boolean;
+  // Pull-to-refresh (only when both are provided).
+  refreshing?: boolean;
+  onRefresh?: () => void;
 }
 
-export function ScreenContainer({ children, edges = ['top', 'bottom'], scroll = true, centered = false }: Props) {
+export function ScreenContainer({
+  children,
+  edges = ['top', 'bottom'],
+  scroll = true,
+  centered = false,
+  refreshing,
+  onRefresh,
+}: Props) {
   const content = <View style={[styles.content, centered && styles.centered]}>{children}</View>;
 
   return (
@@ -25,6 +35,16 @@ export function ScreenContainer({ children, edges = ['top', 'bottom'], scroll = 
           <ScrollView
             contentContainerStyle={styles.scrollContent}
             keyboardShouldPersistTaps="handled"
+            refreshControl={
+              onRefresh ? (
+                <RefreshControl
+                  refreshing={refreshing ?? false}
+                  onRefresh={onRefresh}
+                  tintColor={colors.primary}
+                  colors={[colors.primary]}
+                />
+              ) : undefined
+            }
           >
             {content}
           </ScrollView>

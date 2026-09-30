@@ -1,27 +1,30 @@
 // Patient area. Reachable only when the central guard resolves to 'patient'
 // (fully onboarded). Data access is still enforced server-side by RLS.
+// A Stack wraps the bottom tabs so detail screens open above the tab bar.
 
-import { Tabs } from 'expo-router';
+import { Stack } from 'expo-router';
 
-import { tabIcon } from '@/components/tabIcon';
 import { colors } from '@/theme';
 
-// Open the Home tab first (these layouts have no index route).
-export const unstable_settings = { initialRouteName: 'home' };
+export const unstable_settings = { initialRouteName: '(tabs)' };
 
 export default function PatientLayout() {
   return (
-    <Tabs
+    <Stack
       screenOptions={{
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.textMuted,
+        headerTintColor: colors.primary,
         headerTitleStyle: { color: colors.text },
+        headerShadowVisible: false,
+        headerStyle: { backgroundColor: colors.background },
+        headerBackTitle: 'Back',
       }}
     >
-      <Tabs.Screen name="home" options={{ title: 'Home', tabBarIcon: tabIcon('home-outline') }} />
-      <Tabs.Screen name="exercises" options={{ title: 'Exercises', tabBarIcon: tabIcon('barbell-outline') }} />
-      <Tabs.Screen name="progress" options={{ title: 'Progress', tabBarIcon: tabIcon('stats-chart-outline') }} />
-      <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: tabIcon('person-outline') }} />
-    </Tabs>
+      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="exercise/[assignmentId]" options={{ title: 'Exercise' }} />
+      <Stack.Screen name="sessions/index" options={{ title: 'Session History' }} />
+      <Stack.Screen name="sessions/[sessionId]" options={{ title: 'Session Details' }} />
+      <Stack.Screen name="start-session" options={{ title: 'Start Session' }} />
+      <Stack.Screen name="edit-profile" options={{ title: 'My Information' }} />
+    </Stack>
   );
 }

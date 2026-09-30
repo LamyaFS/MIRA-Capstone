@@ -1,0 +1,50 @@
+import { StyleSheet, Text, View } from 'react-native';
+
+import { Card } from '@/components/ui/Card';
+import { ListItem } from '@/components/ui/ListItem';
+import { formatSetsReps } from '@/lib/format';
+import { colors, spacing, typography } from '@/theme';
+import type { Assignment } from '@/types/patient';
+
+import { exerciseIcon } from './exerciseVisuals';
+
+interface Props {
+  assignment: Assignment;
+  onPress: () => void;
+  detailed?: boolean; // also show description + therapist instructions
+}
+
+export function AssignmentCard({ assignment, onPress, detailed = false }: Props) {
+  const { exercise } = assignment;
+  const name = exercise?.name ?? 'Exercise unavailable';
+  const dosage = formatSetsReps(assignment.sets, assignment.repetitions);
+
+  return (
+    <Card onPress={onPress} accessibilityLabel={`${name}, ${dosage}, ${assignment.frequency}`}>
+      <ListItem
+        title={name}
+        subtitle={`${dosage} · ${assignment.frequency}`}
+        icon={exerciseIcon(exercise?.code)}
+        chevron
+      />
+      {detailed && exercise ? (
+        <View style={styles.details}>
+          <Text style={typography.caption} numberOfLines={2}>
+            {exercise.description}
+          </Text>
+          {assignment.therapistInstructions ? (
+            <Text style={typography.caption} numberOfLines={2}>
+              <Text style={styles.strong}>From your therapist: </Text>
+              {assignment.therapistInstructions}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+    </Card>
+  );
+}
+
+const styles = StyleSheet.create({
+  details: { gap: spacing.xs },
+  strong: { fontWeight: '600', color: colors.text },
+});
