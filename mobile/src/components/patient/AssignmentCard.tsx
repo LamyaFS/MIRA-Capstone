@@ -1,12 +1,11 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Card } from '@/components/ui/Card';
+import { ExerciseThumbnail } from '@/components/ui/ExerciseImage';
 import { ListItem } from '@/components/ui/ListItem';
 import { formatSetsReps } from '@/lib/format';
 import { colors, spacing, typography } from '@/theme';
 import type { Assignment } from '@/types/patient';
-
-import { exerciseIcon } from './exerciseVisuals';
 
 interface Props {
   assignment: Assignment;
@@ -24,7 +23,7 @@ export function AssignmentCard({ assignment, onPress, detailed = false }: Props)
       <ListItem
         title={name}
         subtitle={`${dosage} · ${assignment.frequency}`}
-        icon={exerciseIcon(exercise?.code)}
+        leading={<ExerciseThumbnail code={exercise?.code} name={exercise?.name} size={56} />}
         chevron
       />
       {detailed && exercise ? (

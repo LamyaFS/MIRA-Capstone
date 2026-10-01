@@ -1,25 +1,27 @@
 // Exercise detail for one ACTIVE assignment. Read-only prescription.
-// "Start Session" does not create sessions from the client: the trusted
-// session-start backend is not implemented yet, so it opens a placeholder.
+// "Start Session" calls the trusted start-session backend (never a direct
+// insert); the session includes ALL active exercises in the plan.
 
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { EmptyState } from '@/components/EmptyState';
+import { errorTextStyle } from '@/components/ErrorState';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScreenContainer } from '@/components/ScreenContainer';
-import { exerciseIcon } from '@/components/patient/exerciseVisuals';
 import { Card } from '@/components/ui/Card';
-import { IconCircle } from '@/components/ui/IconCircle';
+import { ExerciseHero } from '@/components/ui/ExerciseImage';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { StatRow, StatTile } from '@/components/ui/StatTile';
 import { usePatientAssignment } from '@/hooks/patient';
-import { colors, radius, spacing, typography } from '@/theme';
+import { useStartSession } from '@/hooks/useStartSession';
+import { spacing, typography } from '@/theme';
 
 export default function ExerciseDetailScreen() {
   const { assignmentId } = useLocalSearchParams<{ assignmentId: string }>();
   const assignment = usePatientAssignment(assignmentId);
+  const session = useStartSession();
 
   return (
     <ScreenContainer edges={['bottom']}>
@@ -36,9 +38,7 @@ export default function ExerciseDetailScreen() {
           const { exercise } = item;
           return (
             <View style={styles.sections}>
-              <View style={styles.hero}>
-                <IconCircle name={exerciseIcon(exercise.code)} size={96} background={colors.surface} />
-              </View>
+              <ExerciseHero code={exercise.code} name={exercise.name} />
               <Text style={typography.title}>{exercise.name}</Text>
               <Text style={typography.body}>{exercise.description}</Text>
 
@@ -65,7 +65,9 @@ export default function ExerciseDetailScreen() {
                 </>
               ) : null}
 
-              <PrimaryButton label="Start Session" onPress={() => router.push('/patient/start-session')} />
+              <Text style={typography.caption}>A session includes all exercises in your current plan.</Text>
+              {session.error ? <Text style={errorTextStyle}>{session.error}</Text> : null}
+              <PrimaryButton label="Start Session" onPress={session.start} loading={session.starting} />
             </View>
           );
         }}
@@ -76,11 +78,4 @@ export default function ExerciseDetailScreen() {
 
 const styles = StyleSheet.create({
   sections: { gap: spacing.md },
-  hero: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primaryMuted,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.xl,
-  },
 });

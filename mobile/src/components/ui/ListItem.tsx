@@ -10,6 +10,7 @@ interface Props {
   title: string;
   subtitle?: string;
   icon?: IconName;
+  leading?: ReactNode; // custom leading element; takes precedence over icon
   right?: ReactNode;
   onPress?: () => void;
   destructive?: boolean;
@@ -18,20 +19,20 @@ interface Props {
   chevron?: boolean;
 }
 
-export function ListItem({ title, subtitle, icon, right, onPress, destructive, disabled, chevron }: Props) {
+export function ListItem({ title, subtitle, icon, leading, right, onPress, destructive, disabled, chevron }: Props) {
   const showChevron = chevron ?? Boolean(onPress && !disabled);
   const titleColor = destructive ? colors.danger : colors.text;
 
   const body = (
     <>
-      {icon ? (
+      {leading ?? (icon ? (
         <IconCircle
           name={icon}
           size={40}
           color={destructive ? colors.danger : colors.primary}
           background={destructive ? colors.dangerMuted : colors.primaryMuted}
         />
-      ) : null}
+      ) : null)}
       <View style={styles.text}>
         <Text style={[typography.subheading, { color: titleColor }]} numberOfLines={2}>
           {title}

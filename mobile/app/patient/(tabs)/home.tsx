@@ -7,11 +7,10 @@ import { StyleSheet, Text, View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScreenContainer } from '@/components/ScreenContainer';
-import { exerciseIcon } from '@/components/patient/exerciseVisuals';
 import { SessionCard } from '@/components/patient/SessionCard';
 import { Avatar } from '@/components/ui/Avatar';
 import { Card } from '@/components/ui/Card';
-import { IconCircle } from '@/components/ui/IconCircle';
+import { ExerciseThumbnail } from '@/components/ui/ExerciseImage';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { StatRow, StatTile } from '@/components/ui/StatTile';
@@ -66,7 +65,7 @@ export default function PatientHomeScreen() {
           return (
             <Card tone="soft">
               <View style={styles.planRow}>
-                <IconCircle name={exerciseIcon(next.exercise?.code)} size={56} />
+                <ExerciseThumbnail code={next.exercise?.code} name={next.exercise?.name} size={64} />
                 <View style={styles.headerText}>
                   <Text style={typography.small}>
                     {plan.length} {plan.length === 1 ? 'exercise' : 'exercises'} in your plan

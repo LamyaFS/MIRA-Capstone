@@ -23,7 +23,8 @@ export default function PatientLayout() {
       <Stack.Screen name="exercise/[assignmentId]" options={{ title: 'Exercise' }} />
       <Stack.Screen name="sessions/index" options={{ title: 'Session History' }} />
       <Stack.Screen name="sessions/[sessionId]" options={{ title: 'Session Details' }} />
-      <Stack.Screen name="start-session" options={{ title: 'Start Session' }} />
+      <Stack.Screen name="start-session" options={{ title: 'Your Session' }} />
+      <Stack.Screen name="connect" options={{ title: 'Connect to MIRA' }} />
       <Stack.Screen name="edit-profile" options={{ title: 'My Information' }} />
     </Stack>
   );

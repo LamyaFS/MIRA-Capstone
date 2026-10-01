@@ -4,14 +4,18 @@ import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { EmptyState } from '@/components/EmptyState';
+import { errorTextStyle } from '@/components/ErrorState';
+import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScreenContainer } from '@/components/ScreenContainer';
 import { AssignmentCard } from '@/components/patient/AssignmentCard';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { usePatientAssignments } from '@/hooks/patient';
+import { useStartSession } from '@/hooks/useStartSession';
 import { spacing, typography } from '@/theme';
 
 export default function PatientExercisesScreen() {
   const assignments = usePatientAssignments();
+  const session = useStartSession();
 
   return (
     <ScreenContainer edges={['top']} refreshing={assignments.refreshing} onRefresh={assignments.refresh}>
@@ -29,6 +33,8 @@ export default function PatientExercisesScreen() {
             />
           ) : (
             <View style={styles.list}>
+              <PrimaryButton label="Start Session" onPress={session.start} loading={session.starting} />
+              {session.error ? <Text style={errorTextStyle}>{session.error}</Text> : null}
               {plan.map((assignment) => (
                 <AssignmentCard
                   key={assignment.id}

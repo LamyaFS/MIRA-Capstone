@@ -7,12 +7,13 @@ interface Props {
   onPress: () => void;
   loading?: boolean;
   disabled?: boolean;
-  variant?: 'primary' | 'secondary';
+  variant?: 'primary' | 'secondary' | 'danger';
 }
 
 export function PrimaryButton({ label, onPress, loading = false, disabled = false, variant = 'primary' }: Props) {
   const isDisabled = disabled || loading;
   const isPrimary = variant === 'primary';
+  const isDanger = variant === 'danger';
 
   return (
     <Pressable
@@ -23,14 +24,15 @@ export function PrimaryButton({ label, onPress, loading = false, disabled = fals
       style={({ pressed }) => [
         styles.base,
         isPrimary ? styles.primary : styles.secondary,
+        isDanger && styles.danger,
         pressed && (isPrimary ? styles.primaryPressed : styles.secondaryPressed),
         isDisabled && styles.disabled,
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={isPrimary ? colors.white : colors.primary} />
+        <ActivityIndicator color={isPrimary ? colors.white : isDanger ? colors.danger : colors.primary} />
       ) : (
-        <Text style={[styles.label, !isPrimary && styles.secondaryLabel]}>{label}</Text>
+        <Text style={[styles.label, !isPrimary && styles.secondaryLabel, isDanger && styles.dangerLabel]}>{label}</Text>
       )}
     </Pressable>
   );
@@ -51,4 +53,7 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.6 },
   label: { color: colors.white, fontSize: 16, fontWeight: '600' },
   secondaryLabel: { color: colors.primary },
+  // Destructive, low-emphasis (outlined in red).
+  danger: { borderColor: colors.danger },
+  dangerLabel: { color: colors.danger },
 });

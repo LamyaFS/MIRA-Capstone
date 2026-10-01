@@ -1,27 +1,31 @@
 // Therapist area. Reachable only when the central guard resolves to 'therapist'.
 // Data access is still enforced server-side by RLS and trusted functions.
+// A Stack wraps the bottom tabs so detail screens open above the tab bar.
 
-import { Tabs } from 'expo-router';
+import { Stack } from 'expo-router';
 
-import { tabIcon } from '@/components/tabIcon';
 import { colors } from '@/theme';
 
-// Open the Home tab first (these layouts have no index route).
-export const unstable_settings = { initialRouteName: 'home' };
+export const unstable_settings = { initialRouteName: '(tabs)' };
 
 export default function TherapistLayout() {
   return (
-    <Tabs
+    <Stack
       screenOptions={{
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.textMuted,
+        headerTintColor: colors.primary,
         headerTitleStyle: { color: colors.text },
+        headerShadowVisible: false,
+        headerStyle: { backgroundColor: colors.background },
+        headerBackTitle: 'Back',
       }}
     >
-      <Tabs.Screen name="home" options={{ title: 'Home', tabBarIcon: tabIcon('home-outline') }} />
-      <Tabs.Screen name="patients" options={{ title: 'Patients', tabBarIcon: tabIcon('people-outline') }} />
-      <Tabs.Screen name="sessions" options={{ title: 'Sessions', tabBarIcon: tabIcon('calendar-outline') }} />
-      <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: tabIcon('person-outline') }} />
-    </Tabs>
+      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="patients/[patientId]" options={{ title: 'Patient' }} />
+      <Stack.Screen name="sessions/[sessionId]" options={{ title: 'Session Details' }} />
+      <Stack.Screen name="note-editor" options={{ title: 'Therapist Note' }} />
+      <Stack.Screen name="prescription-editor" options={{ title: 'Prescription' }} />
+      <Stack.Screen name="add-patient" options={{ title: 'Add Patient' }} />
+      <Stack.Screen name="edit-profile" options={{ title: 'My Information' }} />
+    </Stack>
   );
 }
