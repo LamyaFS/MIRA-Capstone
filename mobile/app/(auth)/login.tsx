@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { AppTextInput } from '@/components/AppTextInput';
+import { MiraBrand } from '@/components/branding/MiraBrand';
 import { errorTextStyle } from '@/components/ErrorState';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScreenContainer } from '@/components/ScreenContainer';
@@ -57,8 +58,8 @@ export default function LoginScreen() {
   return (
     <ScreenContainer centered>
       <View style={styles.header}>
-        <Text style={styles.brand}>MIRA</Text>
-        <Text style={typography.caption}>Physiotherapy monitoring</Text>
+        <MiraBrand variant="standard" />
+        <Text style={[typography.subheading, styles.welcome]}>Sign in to your account</Text>
       </View>
 
       <AppTextInput
@@ -95,7 +96,7 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  header: { alignItems: 'center', gap: spacing.xs, marginBottom: spacing.lg },
-  brand: { ...typography.title, fontSize: 36, color: colors.primary, letterSpacing: 3 },
+  header: { alignItems: 'center', gap: spacing.lg, marginBottom: spacing.md },
+  welcome: { color: colors.textMuted },
   note: { textAlign: 'center' },
 });

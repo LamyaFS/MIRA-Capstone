@@ -69,3 +69,11 @@ export interface StartSessionResponse {
   status: 'pending' | 'active';
   exerciseCount: number | null;
 }
+
+export interface RemovePatientRequest {
+  patientId: string; // the only input; the therapist is derived from the caller
+}
+
+export interface RemovePatientResponse {
+  removed: boolean; // false => the relationship had already ended (idempotent)
+}

@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Text } from 'react-native';
 
+import { MiraBrand } from '@/components/branding/MiraBrand';
 import { AppTextInput } from '@/components/AppTextInput';
 import { errorTextStyle } from '@/components/ErrorState';
 import { PrimaryButton } from '@/components/PrimaryButton';
@@ -59,6 +60,7 @@ export default function CompleteProfileScreen() {
 
   return (
     <ScreenContainer centered>
+      <MiraBrand variant="compact" />
       <Text style={typography.title}>Confirm your profile</Text>
       <Text style={typography.body}>Please check that your name is correct.</Text>
 

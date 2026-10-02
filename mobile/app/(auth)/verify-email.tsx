@@ -5,6 +5,7 @@
 
 import { Text } from 'react-native';
 
+import { MiraBrand } from '@/components/branding/MiraBrand';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScreenContainer } from '@/components/ScreenContainer';
 import { useAuth } from '@/auth/AuthProvider';
@@ -15,6 +16,7 @@ export default function VerifyEmailScreen() {
 
   return (
     <ScreenContainer centered>
+      <MiraBrand variant="compact" />
       <Text style={typography.title}>Verify your email</Text>
       <Text style={typography.body}>Please verify your email before continuing.</Text>
       <Text style={typography.caption}>

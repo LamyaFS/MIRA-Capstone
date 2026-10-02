@@ -1,6 +1,8 @@
 // Therapist view of one actively linked patient: plan (read-only), session
 // summary, recent sessions, AI feedback and private therapist notes.
 // Everything is limited by RLS to the current active relationship.
+// "Remove Patient" ends only this therapist's relationship (remove-patient Edge
+// Function); the patient's account and history are preserved.
 
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -24,8 +26,11 @@ import { CONDITION_LABELS } from '@/constants/labels';
 import { useTherapistNotes, useTherapistPatient } from '@/hooks/therapist';
 import { formatScore } from '@/lib/format';
 import { computeProgressSummary } from '@/services/progress';
-import { deactivatePrescription } from '@/services/therapistActions';
+import { deactivatePrescription, removePatient } from '@/services/therapistActions';
 import { colors, spacing, typography } from '@/theme';
+
+const OPEN_SESSION_MESSAGE =
+  'This patient currently has an open rehabilitation session. Cancel or complete the session before removing the patient.';
 
 export default function TherapistPatientDetailScreen() {
   const { patientId } = useLocalSearchParams<{ patientId: string }>();
@@ -34,6 +39,8 @@ export default function TherapistPatientDetailScreen() {
   const [showPast, setShowPast] = useState(false);
 
   const [deactivatingId, setDeactivatingId] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const removeInFlight = useRef(false); // guards against double submission
 
   // Refresh when returning from the note / prescription editors (skip first focus).
   const focusedOnce = useRef(false);
@@ -66,6 +73,41 @@ export default function TherapistPatientDetailScreen() {
             void refreshDetail();
           },
         },
+      ],
+    );
+  }
+
+  async function performRemove(id: string) {
+    if (removeInFlight.current) return;
+    removeInFlight.current = true;
+    setRemoving(true);
+    try {
+      const result = await removePatient({ patientId: id });
+      if (!result.ok) {
+        Alert.alert(
+          'Could not remove patient',
+          result.code === 'open_session' ? OPEN_SESSION_MESSAGE : result.message,
+        );
+        return;
+      }
+      // Removed (or already removed): leave this screen so no stale patient
+      // data stays visible; the Patients list refreshes on focus.
+      router.dismissTo('/therapist/patients');
+      Alert.alert('Patient removed', 'Patient removed from your active list.');
+    } finally {
+      removeInFlight.current = false;
+      setRemoving(false);
+    }
+  }
+
+  function confirmRemove(id: string, fullName: string) {
+    Alert.alert(
+      'Remove patient?',
+      `${fullName} will be removed from your active patient list.
+Their previous rehabilitation history will be preserved.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove Patient', style: 'destructive', onPress: () => void performRemove(id) },
       ],
     );
   }
@@ -204,6 +246,15 @@ export default function TherapistPatientDetailScreen() {
                   )
                 }
               </ResourceState>
+
+              <SectionHeader title="Manage Patient" />
+              <InfoNote message="Removing ends your care relationship with this patient and deactivates your prescriptions. Their account and rehabilitation history are kept." />
+              <PrimaryButton
+                label="Remove Patient"
+                variant="danger"
+                loading={removing}
+                onPress={() => confirmRemove(patient.id, patient.fullName)}
+              />
             </View>
           );
         }}

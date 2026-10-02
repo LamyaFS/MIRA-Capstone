@@ -2,7 +2,7 @@
 
 import { useAuth } from '@/auth/AuthProvider';
 import { AppError } from '@/lib/errors';
-import { fetchMyBasicProfile } from '@/services/profile';
+import { fetchMyBasicProfile, fetchTherapistProfileStats } from '@/services/profile';
 import {
   fetchActivePatients,
   fetchMyTherapistId,
@@ -28,6 +28,10 @@ const noUser = () => Promise.reject(new AppError('auth'));
 export function useTherapistProfile() {
   const userId = useUserId();
   return useAsyncResource(() => (userId ? fetchMyBasicProfile(userId) : noUser()), [userId]);
+}
+
+export function useTherapistProfileStats() {
+  return useAsyncResource(fetchTherapistProfileStats, []);
 }
 
 export function useTherapistDashboard() {

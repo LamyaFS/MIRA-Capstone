@@ -1,20 +1,18 @@
 // The onboarding status could not be loaded (network or server error).
 // Fails closed: no app content is reachable until it loads successfully.
 
-import { Text } from 'react-native';
-
+import { MiraBrand } from '@/components/branding/MiraBrand';
 import { ErrorState } from '@/components/ErrorState';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScreenContainer } from '@/components/ScreenContainer';
 import { useAuth } from '@/auth/AuthProvider';
-import { typography } from '@/theme';
 
 export default function StatusErrorScreen() {
   const { refreshOnboardingStatus, statusLoading, signOut } = useAuth();
 
   return (
     <ScreenContainer centered>
-      <Text style={typography.title}>MIRA</Text>
+      <MiraBrand variant="compact" />
       <ErrorState
         title="Unable to load your account"
         message="Please check your internet connection and try again."

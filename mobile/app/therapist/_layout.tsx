@@ -26,6 +26,10 @@ export default function TherapistLayout() {
       <Stack.Screen name="prescription-editor" options={{ title: 'Prescription' }} />
       <Stack.Screen name="add-patient" options={{ title: 'Add Patient' }} />
       <Stack.Screen name="edit-profile" options={{ title: 'My Information' }} />
+      <Stack.Screen name="change-password" options={{ title: 'Change Password' }} />
+      <Stack.Screen name="help" options={{ title: 'Help & Support' }} />
+      <Stack.Screen name="about" options={{ title: 'About MIRA' }} />
+      <Stack.Screen name="privacy" options={{ title: 'Privacy & Security' }} />
     </Stack>
   );
 }

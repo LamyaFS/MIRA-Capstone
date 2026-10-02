@@ -1,5 +1,5 @@
 // "My Information": the therapist may edit only their full name (column
-// grants + RLS on their own profile row).
+// grants + RLS on their own profile row). The role is shown read-only.
 
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -10,11 +10,12 @@ import { AppTextInput } from '@/components/AppTextInput';
 import { errorTextStyle } from '@/components/ErrorState';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScreenContainer } from '@/components/ScreenContainer';
+import { Card } from '@/components/ui/Card';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { useTherapistProfile } from '@/hooks/therapist';
 import { ERROR_MESSAGES, toAppError } from '@/lib/errors';
 import { updateMyFullName } from '@/services/profile';
-import { spacing } from '@/theme';
+import { spacing, typography } from '@/theme';
 
 export default function TherapistEditProfileScreen() {
   const { user } = useAuth();
@@ -65,6 +66,11 @@ export default function TherapistEditProfileScreen() {
             />
             {error ? <Text style={errorTextStyle}>{error}</Text> : null}
             <PrimaryButton label="Save" onPress={handleSave} loading={saving} />
+
+            <Card>
+              <Text style={typography.label}>Role</Text>
+              <Text style={typography.body}>Therapist</Text>
+            </Card>
           </View>
         )}
       </ResourceState>

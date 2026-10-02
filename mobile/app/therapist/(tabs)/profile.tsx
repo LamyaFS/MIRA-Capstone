@@ -1,50 +1,85 @@
-// Therapist Profile: own name only. No Auth or security fields.
+// Therapist Profile: own name/photo, two real statistics, grouped menu, and a
+// separate Sign Out. No Auth, security or internal identifiers are shown.
 
-import { router } from 'expo-router';
-import { StyleSheet, Text, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useRef } from 'react';
+import { Text } from 'react-native';
 
-import { useAuth } from '@/auth/AuthProvider';
 import { ScreenContainer } from '@/components/ScreenContainer';
-import { Avatar } from '@/components/ui/Avatar';
-import { Badge } from '@/components/ui/Badge';
-import { Card } from '@/components/ui/Card';
+import { AppVersionFooter } from '@/components/profile/AppVersionFooter';
+import { ProfileHeaderCard } from '@/components/profile/ProfileHeaderCard';
+import { ProfileSection } from '@/components/profile/ProfileSection';
+import { SignOutButton } from '@/components/profile/SignOutButton';
 import { ListItem } from '@/components/ui/ListItem';
 import { ResourceState } from '@/components/ui/ResourceState';
-import { useTherapistProfile } from '@/hooks/therapist';
-import { spacing, typography } from '@/theme';
+import { useTherapistProfile, useTherapistProfileStats } from '@/hooks/therapist';
+import { typography } from '@/theme';
 
 export default function TherapistProfileScreen() {
-  const { signOut } = useAuth();
   const profile = useTherapistProfile();
+  const stats = useTherapistProfileStats();
+
+  // Refresh name and statistics when returning to this tab, e.g. after
+  // editing My Information (skip the first focus).
+  const focusedOnce = useRef(false);
+  const { refresh: refreshProfile } = profile;
+  const { refresh: refreshStats } = stats;
+  useFocusEffect(
+    useCallback(() => {
+      if (focusedOnce.current) {
+        void refreshProfile();
+        void refreshStats();
+      }
+      focusedOnce.current = true;
+    }, [refreshProfile, refreshStats]),
+  );
 
   return (
-    <ScreenContainer edges={['top']} refreshing={profile.refreshing} onRefresh={profile.refresh}>
+    <ScreenContainer
+      edges={['top']}
+      refreshing={profile.refreshing || stats.refreshing}
+      onRefresh={() => {
+        void profile.refresh();
+        void stats.refresh();
+      }}
+    >
       <Text style={typography.title} accessibilityRole="header">
         Profile
       </Text>
 
       <ResourceState {...profile} onRetry={profile.reload}>
         {(me) => (
-          <Card>
-            <View style={styles.identity}>
-              <Avatar name={me.fullName} uri={me.avatarUrl} size={80} />
-              <Text style={typography.heading}>{me.fullName}</Text>
-              <Badge label="Therapist" tone="primary" />
-            </View>
-          </Card>
+          <ProfileHeaderCard
+            name={me.fullName}
+            avatarUrl={me.avatarUrl}
+            roleLabel="Therapist"
+            stats={stats.data}
+            statsLoading={stats.loading}
+          />
         )}
       </ResourceState>
 
-      <Card>
+      <ProfileSection title="Personal">
         <ListItem title="My Information" icon="person-outline" onPress={() => router.push('/therapist/edit-profile')} />
-        <ListItem title="App Settings" subtitle="Coming soon" icon="settings-outline" disabled />
-        <ListItem title="Help & Support" subtitle="Coming soon" icon="help-circle-outline" disabled />
-        <ListItem title="Sign Out" icon="log-out-outline" destructive onPress={signOut} chevron={false} />
-      </Card>
+        <ListItem
+          title="Change Password"
+          icon="key-outline"
+          onPress={() => router.push('/therapist/change-password')}
+        />
+      </ProfileSection>
+
+      <ProfileSection title="Support">
+        <ListItem title="Help & Support" icon="help-circle-outline" onPress={() => router.push('/therapist/help')} />
+        <ListItem title="About MIRA" icon="information-circle-outline" onPress={() => router.push('/therapist/about')} />
+        <ListItem
+          title="Privacy & Security"
+          icon="shield-checkmark-outline"
+          onPress={() => router.push('/therapist/privacy')}
+        />
+      </ProfileSection>
+
+      <SignOutButton />
+      <AppVersionFooter />
     </ScreenContainer>
   );
 }
-
-const styles = StyleSheet.create({
-  identity: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm },
-});

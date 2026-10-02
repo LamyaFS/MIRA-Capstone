@@ -1,8 +1,9 @@
 // Therapist actions through trusted Edge Functions:
 //   create-patient       (Phase 1D)
 //   manage-prescription  (create / replace / deactivate)
+//   remove-patient       (end the caller's own relationship; nothing deleted)
 // The client never sends role, therapist_id, patient_code or onboarding state,
-// and never writes assignments directly.
+// and never writes assignments or relationships directly.
 
 import { asArray, asRecord, reqNumber, reqString } from '@/lib/parse';
 import { supabase } from '@/lib/supabase';
@@ -13,6 +14,8 @@ import type {
   CreatePrescriptionRequest,
   ExerciseOption,
   PrescriptionValues,
+  RemovePatientRequest,
+  RemovePatientResponse,
 } from '@/types/actions';
 
 import { invokeEdgeFunction } from './edge';
@@ -120,4 +123,21 @@ export function replacePrescription(assignmentId: string, values: PrescriptionVa
 
 export function deactivatePrescription(assignmentId: string): Promise<ActionResult<true>> {
   return invokeEdgeFunction('manage-prescription', { action: 'deactivate', assignment_id: assignmentId }, parseOk);
+}
+
+// ---------------------------------------------------------------------------
+// remove-patient
+// ---------------------------------------------------------------------------
+
+function parseRemovePatient(data: unknown): RemovePatientResponse {
+  const record = asRecord(data);
+  if (typeof record.removed !== 'boolean') throw new Error('Unexpected response');
+  return { removed: record.removed };
+}
+
+// Ends this therapist's active relationship with the patient. The patient's
+// account and history are preserved; a pending/active session blocks removal
+// (code "open_session").
+export function removePatient(input: RemovePatientRequest): Promise<ActionResult<RemovePatientResponse>> {
+  return invokeEdgeFunction('remove-patient', { patient_id: input.patientId }, parseRemovePatient);
 }

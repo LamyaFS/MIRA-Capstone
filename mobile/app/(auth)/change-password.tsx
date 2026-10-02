@@ -5,6 +5,7 @@
 import { useRef, useState } from 'react';
 import { Text } from 'react-native';
 
+import { MiraBrand } from '@/components/branding/MiraBrand';
 import { AppTextInput } from '@/components/AppTextInput';
 import { errorTextStyle } from '@/components/ErrorState';
 import { PrimaryButton } from '@/components/PrimaryButton';
@@ -50,6 +51,7 @@ export default function ChangePasswordScreen() {
 
   return (
     <ScreenContainer centered>
+      <MiraBrand variant="compact" />
       <Text style={typography.title}>Create your password</Text>
       <Text style={typography.body}>
         For your security, replace the temporary password you were given.

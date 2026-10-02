@@ -11,8 +11,13 @@ export function firstName(fullName: string): string {
   return fullName.trim().split(/\s+/)[0] ?? fullName;
 }
 
+// Honorifics ignored for initials ("Dr. Sara Demo" -> "SD", not "DD").
+const NAME_TITLES = new Set(['dr', 'mr', 'mrs', 'ms', 'miss', 'prof']);
+
 export function initials(fullName: string): string {
-  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  const all = fullName.trim().split(/\s+/).filter(Boolean);
+  const named = all.filter((part) => !NAME_TITLES.has(part.replace(/\.+$/, '').toLowerCase()));
+  const parts = named.length > 0 ? named : all; // a name made only of titles keeps them
   const letters = parts.length > 1 ? [parts[0], parts[parts.length - 1]] : parts;
   return letters.map((part) => part?.[0]?.toUpperCase() ?? '').join('') || '?';
 }

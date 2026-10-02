@@ -12,6 +12,7 @@ import {
   fetchSession,
   fetchSessions,
 } from '@/services/patient';
+import { fetchPatientProfileStats } from '@/services/profile';
 import { computeProgressSummary } from '@/services/progress';
 import type { ProgressSummary } from '@/types/patient';
 
@@ -24,6 +25,10 @@ export function usePatientProfile() {
     () => (userId ? fetchPatientProfile(userId) : Promise.reject(new AppError('auth'))),
     [userId],
   );
+}
+
+export function usePatientProfileStats() {
+  return useAsyncResource(fetchPatientProfileStats, []);
 }
 
 export function useActiveTherapists() {

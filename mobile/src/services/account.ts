@@ -1,8 +1,10 @@
-// Onboarding account operations. These call trusted backend code only:
-// the complete-password-change Edge Function and the complete_my_profile RPC.
-// The app never updates the Auth password or onboarding fields directly.
+// Account operations. Onboarding calls trusted backend code only:
+// the complete-password-change Edge Function and the complete_my_profile RPC,
+// and the app never writes onboarding fields directly. After onboarding, a
+// signed-in user may change their own password through Supabase Auth
+// (updateMyPassword below).
 
-import { FunctionsHttpError } from '@supabase/supabase-js';
+import { FunctionsHttpError, isAuthRetryableFetchError } from '@supabase/supabase-js';
 
 import { supabase } from '@/lib/supabase';
 
@@ -64,4 +66,31 @@ export async function fetchMyFullName(userId: string): Promise<string | null> {
     .maybeSingle();
   if (error || !data) return null;
   return typeof data.full_name === 'string' ? data.full_name : null;
+}
+
+// ---------------------------------------------------------------------------
+// Routine password change for a signed-in, fully onboarded user.
+// Uses the authenticated Supabase Auth session directly (the only place the
+// password is sent). The temporary-password onboarding flow above is separate.
+// ---------------------------------------------------------------------------
+
+const PASSWORD_ERROR_MESSAGES: Record<string, string> = {
+  same_password: 'Your new password must be different from your current password.',
+  weak_password: 'That password is too weak. Please choose a stronger password.',
+  // Hosted "secure password change": the sign-in is too old to change it.
+  reauthentication_needed: 'For your security, please sign out, sign in again, and then change your password.',
+  session_not_found: 'Your session has ended. Please sign in again.',
+};
+
+export async function updateMyPassword(newPassword: string): Promise<{ error: string | null }> {
+  try {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (!error) return { error: null };
+    if (isAuthRetryableFetchError(error)) {
+      return { error: 'You appear to be offline. Check your connection and try again.' };
+    }
+    return { error: (error.code && PASSWORD_ERROR_MESSAGES[error.code]) || GENERIC_ERROR };
+  } catch {
+    return { error: GENERIC_ERROR };
+  }
 }

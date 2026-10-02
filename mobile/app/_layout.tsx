@@ -6,12 +6,27 @@
 
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
 
 import { AuthProvider, useAuth } from '@/auth/AuthProvider';
+import { SplashGateProvider, useSplashGate } from '@/components/branding/SplashGate';
+import { hideNativeSplash, keepNativeSplash } from '@/lib/splash';
+
+// Keep the native splash until the opening screen has drawn (see BrandedSplash).
+keepNativeSplash();
 
 function GuardedStack() {
-  const { destination } = useAuth();
+  const { destination: authDestination } = useAuth();
+  const { minimumElapsed } = useSplashGate();
+  // Leave the branded opening screen only when BOTH the minimum presentation
+  // time has elapsed AND auth/routing has resolved (see SplashGate).
+  const destination = minimumElapsed ? authDestination : 'loading';
   const is = (value: typeof destination) => destination === value;
+
+  // Safety net: never leave the native splash up once routing has moved on.
+  useEffect(() => {
+    if (destination !== 'loading') hideNativeSplash();
+  }, [destination]);
 
   return (
     <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
@@ -55,8 +70,11 @@ function GuardedStack() {
 export default function RootLayout() {
   return (
     <AuthProvider>
-      <StatusBar style="dark" />
-      <GuardedStack />
+      <SplashGateProvider>
+        {/* Dark icons suit the light MIRA splash, login and app backgrounds. */}
+        <StatusBar style="dark" />
+        <GuardedStack />
+      </SplashGateProvider>
     </AuthProvider>
   );
 }

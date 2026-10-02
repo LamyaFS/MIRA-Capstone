@@ -1,5 +1,7 @@
-// Shows the user's avatar image if set, otherwise their initials. No stock photos.
+// Shows the user's avatar image if set (and it loads), otherwise their
+// initials. No stock photos.
 
+import { useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 
 import { initials } from '@/lib/format';
@@ -13,9 +15,17 @@ interface Props {
 
 export function Avatar({ name, uri, size = 48 }: Props) {
   const dimension = { width: size, height: size, borderRadius: size / 2 };
+  const [failedUri, setFailedUri] = useState<string | null>(null);
 
-  if (uri) {
-    return <Image source={{ uri }} style={[styles.base, dimension]} accessibilityLabel={`${name} profile picture`} />;
+  if (uri && uri !== failedUri) {
+    return (
+      <Image
+        source={{ uri }}
+        style={[styles.base, dimension]}
+        accessibilityLabel={`${name} profile picture`}
+        onError={() => setFailedUri(uri)}
+      />
+    );
   }
 
   return (
