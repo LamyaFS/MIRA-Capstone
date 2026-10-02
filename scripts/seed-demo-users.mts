@@ -38,6 +38,20 @@ const PATIENT = {
   conditionType: 'lower_back_pain',
 } as const;
 
+// Optional synthetic kiosk device (Phase 3A). Seeded only when
+// MIRA_DEMO_KIOSK_PASSWORD is set, so earlier seed setups keep working.
+const KIOSK = {
+  email: 'mira.kiosk.demo@example.com',
+  passwordEnv: 'MIRA_DEMO_KIOSK_PASSWORD',
+  fullName: 'MIRA Demo Kiosk',
+  deviceCode: 'MIRA-DEMO-01',
+  deviceName: 'MIRA Demo Kiosk',
+} as const;
+
+function kioskRequested(): boolean {
+  return Boolean(process.env[KIOSK.passwordEnv]);
+}
+
 // Minimum strength for the demo passwords (never printed).
 function demoPassword(envName: string): string {
   const value = process.env[envName] ?? '';
@@ -426,7 +440,84 @@ async function verify(admin: SupabaseClient): Promise<boolean> {
     }
   }
 
+  await verifyKiosk(admin, check);
+
   return ok;
+}
+
+// ---------------------------------------------------------------------------
+// Kiosk (optional)
+// ---------------------------------------------------------------------------
+
+// Kiosk profile (role = kiosk) + its device row. Authorization never comes
+// from user_metadata; the device is linked to the kiosk's own profile.
+async function ensureKiosk(admin: SupabaseClient, user: User): Promise<void> {
+  const { data: profile, error: profileError } = await admin
+    .from('profiles')
+    .select('role')
+    .eq('id', user.id)
+    .maybeSingle();
+  if (profileError) dbError('Read kiosk profile', profileError);
+
+  if (!profile) {
+    const { error } = await admin.from('profiles').insert({
+      id: user.id,
+      full_name: KIOSK.fullName,
+      role: 'kiosk',
+      must_change_password: false,
+      temporary_password_expires_at: null,
+      profile_completed_at: new Date().toISOString(),
+    });
+    if (error) dbError('Create kiosk profile', error);
+    report('Kiosk profile', 'created');
+  } else if (profile.role !== 'kiosk') {
+    fail(`The demo kiosk email is linked to a "${profile.role}" profile. Aborting without changes.`);
+  } else {
+    report('Kiosk profile', 'already existed');
+  }
+
+  const { data: device, error: deviceError } = await admin
+    .from('devices')
+    .select('is_active')
+    .eq('profile_id', user.id)
+    .maybeSingle();
+  if (deviceError) dbError('Read kiosk device', deviceError);
+
+  if (!device) {
+    const { error } = await admin.from('devices').insert({
+      profile_id: user.id,
+      device_code: KIOSK.deviceCode,
+      name: KIOSK.deviceName,
+      is_active: true,
+    });
+    if (error) dbError('Create kiosk device', error);
+    report(`Kiosk device ${KIOSK.deviceCode}`, 'created');
+  } else if (!device.is_active) {
+    const { error } = await admin.from('devices').update({ is_active: true }).eq('profile_id', user.id);
+    if (error) dbError('Re-enable kiosk device', error);
+    report(`Kiosk device ${KIOSK.deviceCode} (re-enabled)`, 'updated');
+  } else {
+    report(`Kiosk device ${KIOSK.deviceCode}`, 'already existed');
+  }
+}
+
+async function verifyKiosk(admin: SupabaseClient, check: (label: string, passed: boolean) => void): Promise<void> {
+  console.log('Kiosk');
+  const kioskUser = await findAuthUser(admin, KIOSK.email);
+  if (!kioskUser) {
+    console.log('  SKIP  demo kiosk not seeded (set MIRA_DEMO_KIOSK_PASSWORD and run seed:demo)');
+    return;
+  }
+  check('Auth user exists', true);
+  check('Email confirmed', Boolean(kioskUser.email_confirmed_at));
+  const { data: profile } = await admin.from('profiles').select('role').eq('id', kioskUser.id).maybeSingle();
+  check('Profile role = kiosk', profile?.role === 'kiosk');
+  const { data: device } = await admin
+    .from('devices')
+    .select('device_code, is_active')
+    .eq('profile_id', kioskUser.id)
+    .maybeSingle();
+  check(`Device row exists and is active (${KIOSK.deviceCode})`, Boolean(device?.is_active));
 }
 
 // ---------------------------------------------------------------------------
@@ -444,6 +535,15 @@ async function seed(admin: SupabaseClient): Promise<void> {
 
   console.log('Assignments');
   await ensureAssignments(admin, patientId, therapistId);
+
+  if (kioskRequested()) {
+    console.log('Kiosk');
+    const kioskUser = await ensureAuthUser(admin, KIOSK, 'Kiosk');
+    await ensureKiosk(admin, kioskUser);
+  } else {
+    console.log('Kiosk');
+    console.log(`  skipped         (set ${KIOSK.passwordEnv} in scripts/seed.env to seed the demo kiosk)`);
+  }
 }
 
 async function main(): Promise<void> {
@@ -465,6 +565,7 @@ async function main(): Promise<void> {
   if (mode === 'seed') {
     demoPassword(THERAPIST.passwordEnv);
     demoPassword(PATIENT.passwordEnv);
+    if (kioskRequested()) demoPassword(KIOSK.passwordEnv);
     console.log('MIRA demo seed (synthetic development accounts only)\n');
     await seed(admin);
     console.log('\nDone. Run "npm run verify:demo" to check the result.');

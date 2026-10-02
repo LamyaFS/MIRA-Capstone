@@ -1,0 +1,142 @@
+/* MIRA kiosk — landscape touchscreen, blue/white healthcare theme. */
+
+:root {
+  --background: #f7f9fc;
+  --surface: #ffffff;
+  --primary: #1f6feb;
+  --primary-pressed: #1858bd;
+  --primary-muted: #e8f0fd;
+  --primary-soft: #f2f7ff;
+  --text: #0f1b2d;
+  --text-muted: #5b6b82;
+  --text-subtle: #8a97ab;
+  --border: #d9e1ec;
+  --border-soft: #e9eef5;
+  --danger: #c62828;
+  --danger-muted: #fdecec;
+  --success: #2e7d32;
+  --success-muted: #e8f5e9;
+  --radius: 20px;
+  --radius-sm: 12px;
+  --shadow: 0 6px 24px rgba(15, 27, 45, 0.07);
+  font-family: Inter, 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+  color: var(--text);
+  background: var(--background);
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root { margin: 0; height: 100%; }
+
+body {
+  /* Kiosk: no text selection, no callouts, no overscroll bounce. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+button { font: inherit; cursor: pointer; touch-action: manipulation; }
+button:disabled { cursor: not-allowed; opacity: 0.55; }
+input { font: inherit; }
+
+.app { min-height: 100%; display: flex; flex-direction: column; }
+
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 20px 40px;
+}
+.brand { font-size: 34px; font-weight: 800; letter-spacing: 6px; color: var(--primary); }
+.admin-trigger {
+  width: 48px; height: 48px; border-radius: 24px; border: none;
+  background: transparent; color: var(--text-subtle); font-size: 22px; opacity: 0.35;
+}
+
+.screen {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 28px; padding: 24px 48px 48px; text-align: center;
+}
+
+.title { font-size: 44px; font-weight: 700; margin: 0; }
+.subtitle { font-size: 24px; color: var(--text-muted); margin: 0; max-width: 900px; }
+
+.card {
+  background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 32px;
+}
+
+.btn {
+  min-height: 72px; min-width: 280px; padding: 0 40px; border-radius: var(--radius-sm);
+  font-size: 26px; font-weight: 700; border: none;
+}
+.btn-primary { background: var(--primary); color: #fff; }
+.btn-primary:active:not(:disabled) { background: var(--primary-pressed); }
+.btn-secondary { background: var(--surface); color: var(--primary); border: 2px solid var(--border); }
+
+.message { font-size: 22px; padding: 16px 24px; border-radius: var(--radius-sm); max-width: 760px; }
+.message-error { background: var(--danger-muted); color: var(--danger); }
+.message-info { background: var(--primary-soft); color: var(--text-muted); }
+
+.spinner {
+  width: 64px; height: 64px; border-radius: 50%;
+  border: 6px solid var(--primary-muted); border-top-color: var(--primary);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Login (development / admin) */
+.login { display: flex; flex-direction: column; gap: 16px; width: 520px; text-align: left; }
+.field { display: flex; flex-direction: column; gap: 8px; font-size: 18px; font-weight: 600; }
+.field input {
+  min-height: 60px; padding: 0 18px; border-radius: var(--radius-sm);
+  border: 2px solid var(--border); font-size: 22px; background: var(--surface);
+}
+
+/* Pairing */
+.code-boxes { display: flex; gap: 16px; }
+.code-box {
+  width: 92px; height: 112px; border-radius: var(--radius-sm); background: var(--surface);
+  border: 3px solid var(--border); display: flex; align-items: center; justify-content: center;
+  font-size: 56px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums;
+}
+.code-box.filled { border-color: var(--primary); }
+.keypad { display: grid; grid-template-columns: repeat(3, 120px); gap: 14px; }
+.key {
+  height: 88px; border-radius: var(--radius-sm); border: 2px solid var(--border);
+  background: var(--surface); font-size: 36px; font-weight: 700; color: var(--text);
+}
+.key:active { background: var(--primary-muted); }
+.key-muted { font-size: 22px; color: var(--text-muted); }
+.pair-layout { display: flex; gap: 64px; align-items: center; }
+.pair-left { display: flex; flex-direction: column; gap: 24px; align-items: center; }
+
+/* Session overview */
+.session { width: 100%; max-width: 1280px; display: flex; flex-direction: column; gap: 24px; }
+.session-header { display: flex; align-items: center; justify-content: space-between; text-align: left; }
+.badge {
+  display: inline-block; padding: 8px 18px; border-radius: 999px; font-size: 20px; font-weight: 700;
+  background: var(--success-muted); color: var(--success);
+}
+.exercise-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 20px; }
+.exercise {
+  display: flex; gap: 20px; align-items: center; text-align: left;
+  background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 20px;
+}
+.exercise img, .exercise .placeholder {
+  width: 128px; height: 128px; object-fit: contain; flex-shrink: 0;
+  background: #fff; border: 1px solid var(--border-soft); border-radius: var(--radius-sm);
+}
+.exercise .placeholder { display: flex; align-items: center; justify-content: center; font-size: 40px; color: var(--primary); background: var(--primary-muted); }
+.exercise h3 { margin: 0 0 6px; font-size: 26px; }
+.exercise .dose { font-size: 22px; font-weight: 700; color: var(--primary); }
+.exercise .note { font-size: 17px; color: var(--text-muted); margin-top: 6px; }
+.session-footer { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+
+/* Admin menu */
+.overlay {
+  position: fixed; inset: 0; background: rgba(15, 27, 45, 0.45);
+  display: flex; align-items: center; justify-content: center;
+}
+.admin-panel { width: 520px; display: flex; flex-direction: column; gap: 16px; text-align: center; }
