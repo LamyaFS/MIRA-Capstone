@@ -12,6 +12,7 @@ import type {
 } from '@/types/actions';
 
 import { invokeEdgeFunction } from './edge';
+import { parseCreatePairing } from './pairingResponse';
 
 function parseStartSession(data: unknown): StartSessionResponse {
   const record = asRecord(data);
@@ -30,16 +31,6 @@ function parseCancelSession(data: unknown): CancelSessionResponse {
     sessionId: reqString(record, 'session_id'),
     status: reqOneOf(record, 'status', ['cancelled'] as const),
     reason: record.reason === 'already_cancelled' ? 'already_cancelled' : null,
-  };
-}
-
-function parseCreatePairing(data: unknown): CreatePairingResponse {
-  const record = asRecord(data);
-  const code = reqString(record, 'code');
-  if (!/^d{6}$/.test(code)) throw new Error('Invalid pairing code');
-  return {
-    code,
-    expiresInSeconds: typeof record.expires_in_seconds === 'number' ? record.expires_in_seconds : 300,
   };
 }
 

@@ -3,6 +3,7 @@
 // insert); the session includes ALL active exercises in the plan.
 
 import { useLocalSearchParams } from 'expo-router';
+import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { EmptyState } from '@/components/EmptyState';
@@ -10,18 +11,40 @@ import { errorTextStyle } from '@/components/ErrorState';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScreenContainer } from '@/components/ScreenContainer';
 import { Card } from '@/components/ui/Card';
-import { ExerciseHero } from '@/components/ui/ExerciseImage';
+import { ExerciseDemo } from '@/components/ui/ExerciseVideo';
+import { SpokenGuidance } from '@/components/ui/SpokenGuidance';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { StatRow, StatTile } from '@/components/ui/StatTile';
 import { usePatientAssignment } from '@/hooks/patient';
 import { useStartSession } from '@/hooks/useStartSession';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
+import { useSpokenGuidance } from '@/hooks/useSpokenGuidance';
+import { buildSpokenSegments } from '@/lib/spokenInstructions';
 import { spacing, typography } from '@/theme';
 
 export default function ExerciseDetailScreen() {
   const { assignmentId } = useLocalSearchParams<{ assignmentId: string }>();
   const assignment = usePatientAssignment(assignmentId);
   const session = useStartSession();
+  useRefreshOnFocus(assignment.refresh);
+
+  // Spoken guidance from existing data only (name, prescribed dose, stored
+  // instructions). Off until the patient taps Listen; independent of the video.
+  const item = assignment.data;
+  const segments = useMemo(
+    () =>
+      item?.exercise
+        ? buildSpokenSegments({
+            name: item.exercise.name,
+            prescribedSets: item.sets,
+            prescribedRepetitions: item.repetitions,
+            instructions: item.exercise.instructions,
+          })
+        : [],
+    [item],
+  );
+  const speech = useSpokenGuidance(segments);
 
   return (
     <ScreenContainer edges={['bottom']}>
@@ -38,7 +61,8 @@ export default function ExerciseDetailScreen() {
           const { exercise } = item;
           return (
             <View style={styles.sections}>
-              <ExerciseHero code={exercise.code} name={exercise.name} />
+              {/* Demonstration video, or the illustration when there is none (E4). */}
+              <ExerciseDemo code={exercise.code} name={exercise.name} />
               <Text style={typography.title}>{exercise.name}</Text>
               <Text style={typography.body}>{exercise.description}</Text>
 
@@ -52,6 +76,13 @@ export default function ExerciseDetailScreen() {
               </Card>
 
               <SectionHeader title="How to do it" />
+              <SpokenGuidance
+                speaking={speech.speaking}
+                hasContent={speech.hasContent}
+                onListen={speech.listen}
+                onStop={speech.stop}
+                onRepeat={speech.repeat}
+              />
               <Card>
                 <Text style={typography.body}>{exercise.instructions}</Text>
               </Card>
@@ -67,7 +98,14 @@ export default function ExerciseDetailScreen() {
 
               <Text style={typography.caption}>A session includes all exercises in your current plan.</Text>
               {session.error ? <Text style={errorTextStyle}>{session.error}</Text> : null}
-              <PrimaryButton label="Start Session" onPress={session.start} loading={session.starting} />
+              <PrimaryButton
+                label="Start Session"
+                onPress={() => {
+                  speech.stop(); // leaving for the session screen: silence guidance first
+                  void session.start();
+                }}
+                loading={session.starting}
+              />
             </View>
           );
         }}

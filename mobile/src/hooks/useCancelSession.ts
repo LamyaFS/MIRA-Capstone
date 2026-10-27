@@ -36,7 +36,7 @@ export function useCancelSession(onCancelled: (result: CancelSessionResponse) =>
     (sessionId: string) => {
       Alert.alert(
         'Cancel this session?',
-        'This session has not started yet. Cancelling it will close this session so you can prepare a new one.',
+        'This session has not started yet. Cancelling closes it so you can prepare a new one. It will stay in your session history as Cancelled.',
         [
           { text: 'Keep Session', style: 'cancel' },
           { text: 'Cancel Session', style: 'destructive', onPress: () => void perform(sessionId) },

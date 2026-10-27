@@ -2,6 +2,7 @@
 
 import { useAuth } from '@/auth/AuthProvider';
 import { AppError } from '@/lib/errors';
+import { isUuid } from '@/lib/parse';
 import { fetchMyBasicProfile, fetchTherapistProfileStats } from '@/services/profile';
 import {
   fetchActivePatients,
@@ -46,7 +47,7 @@ export function useTherapistPatient(patientId: string | undefined) {
   const userId = useUserId();
   return useAsyncResource(async () => {
     if (!userId) return noUser();
-    if (!patientId) return null;
+    if (!isUuid(patientId)) return null;
     const myTherapistId = await fetchMyTherapistId(userId);
     return fetchTherapistPatientDetail(patientId, myTherapistId);
   }, [userId, patientId]);
@@ -58,7 +59,7 @@ export function useTherapistSessions() {
 
 export function useTherapistSession(sessionId: string | undefined) {
   return useAsyncResource(
-    () => (sessionId ? fetchTherapistSession(sessionId) : Promise.resolve(null)),
+    () => (isUuid(sessionId) ? fetchTherapistSession(sessionId) : Promise.resolve(null)),
     [sessionId],
   );
 }
@@ -67,7 +68,7 @@ export function useTherapistNotes(patientId: string | undefined) {
   const userId = useUserId();
   return useAsyncResource(async () => {
     if (!userId) return noUser();
-    if (!patientId) return [];
+    if (!isUuid(patientId)) return [];
     const myTherapistId = await fetchMyTherapistId(userId);
     return fetchPatientNotes(patientId, myTherapistId);
   }, [userId, patientId]);
@@ -77,7 +78,7 @@ export function useTherapistNote(noteId: string | undefined) {
   const userId = useUserId();
   return useAsyncResource(async () => {
     if (!userId) return noUser();
-    if (!noteId) return null;
+    if (!isUuid(noteId)) return null;
     const myTherapistId = await fetchMyTherapistId(userId);
     return fetchNote(noteId, myTherapistId);
   }, [userId, noteId]);
@@ -87,7 +88,7 @@ export function useTherapistAssignment(assignmentId: string | undefined) {
   const userId = useUserId();
   return useAsyncResource(async () => {
     if (!userId) return noUser();
-    if (!assignmentId) return null;
+    if (!isUuid(assignmentId)) return null;
     const myTherapistId = await fetchMyTherapistId(userId);
     return fetchTherapistAssignment(assignmentId, myTherapistId);
   }, [userId, assignmentId]);

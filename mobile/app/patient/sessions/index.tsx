@@ -8,10 +8,12 @@ import { ScreenContainer } from '@/components/ScreenContainer';
 import { SessionCard } from '@/components/patient/SessionCard';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { usePatientSessions } from '@/hooks/patient';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { spacing } from '@/theme';
 
 export default function SessionHistoryScreen() {
   const sessions = usePatientSessions();
+  useRefreshOnFocus(sessions.refresh);
 
   return (
     <ScreenContainer edges={['bottom']} refreshing={sessions.refreshing} onRefresh={sessions.refresh}>

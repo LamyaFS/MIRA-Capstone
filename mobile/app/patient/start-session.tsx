@@ -1,7 +1,7 @@
 // Session preparation. The session was created (or an existing open session
-// was returned) by the trusted start-session backend. It stays PENDING: the
-// MIRA robot/kiosk connection is not available yet, so nothing is "started"
-// or completed here.
+// was returned) by the trusted start-session backend. It stays PENDING until
+// the MIRA screen pairs with it (Connect to MIRA); nothing is started or
+// completed from the phone.
 
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback } from 'react';
@@ -22,12 +22,14 @@ import { SectionHeader } from '@/components/ui/SectionHeader';
 import { SESSION_STATUS_LABELS } from '@/constants/labels';
 import { usePatientSession } from '@/hooks/patient';
 import { useCancelSession } from '@/hooks/useCancelSession';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { formatSetsReps } from '@/lib/format';
 import { colors, spacing, typography } from '@/theme';
 
 export default function SessionPreparationScreen() {
   const { sessionId, created } = useLocalSearchParams<{ sessionId?: string; created?: string }>();
   const session = usePatientSession(sessionId);
+  useRefreshOnFocus(session.refresh); // e.g. back from Connect after pairing
   const isNew = created === '1';
 
   // After cancelling, go back to Exercises where a new session can be prepared.
@@ -48,17 +50,29 @@ export default function SessionPreparationScreen() {
             <View style={styles.sections}>
               <View style={styles.center}>
                 <IconCircle
-                  name={isNew ? 'checkmark-circle-outline' : 'time-outline'}
+                  name={item.status === 'pending' && !isNew ? 'time-outline' : 'checkmark-circle-outline'}
                   size={80}
-                  color={isNew ? colors.success : colors.primary}
-                  background={isNew ? colors.successMuted : colors.primaryMuted}
+                  color={item.status === 'pending' && !isNew ? colors.primary : colors.success}
+                  background={item.status === 'pending' && !isNew ? colors.primaryMuted : colors.successMuted}
                 />
                 <Text style={[typography.heading, styles.centerText]}>
-                  {isNew ? 'Your session is ready' : 'You already have an open session'}
+                  {item.status === 'pending'
+                    ? isNew
+                      ? 'Your session is ready'
+                      : 'You already have an open session'
+                    : item.status === 'active'
+                      ? 'Connected to MIRA'
+                      : item.status === 'completed'
+                        ? 'Session completed'
+                        : 'Session cancelled'}
                 </Text>
                 <Badge label={SESSION_STATUS_LABELS[item.status]} tone={SESSION_STATUS_TONES[item.status]} />
                 <Text style={[typography.body, styles.centerText]}>
-                  Exercise execution will begin once MIRA connects to this session.
+                  {item.status === 'pending'
+                    ? 'Exercises begin once this session is connected to the MIRA screen.'
+                    : item.status === 'active'
+                      ? 'This session is connected to MIRA. Follow the guidance on the MIRA screen.'
+                      : 'This session is closed. You can prepare a new one from Exercises.'}
                 </Text>
               </View>
 
@@ -74,7 +88,9 @@ export default function SessionPreparationScreen() {
                 ))}
               </Card>
 
-              <InfoNote message="Development build: the MIRA robot connection is not available yet, so this session stays pending." />
+              {item.status === 'pending' ? (
+                <InfoNote message="Waiting for MIRA to connect. Tap Connect to MIRA and enter the code on the MIRA screen." />
+              ) : null}
 
               <PrimaryButton
                 label="View Session"

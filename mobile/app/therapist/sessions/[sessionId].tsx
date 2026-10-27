@@ -17,12 +17,14 @@ import { ResourceState } from '@/components/ui/ResourceState';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { SCORE_DISCLAIMER, SESSION_STATUS_LABELS } from '@/constants/labels';
 import { useTherapistSession } from '@/hooks/therapist';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { formatDateTime } from '@/lib/format';
 import { spacing, typography } from '@/theme';
 
 export default function TherapistSessionDetailScreen() {
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
   const session = useTherapistSession(sessionId);
+  useRefreshOnFocus(session.refresh);
 
   return (
     <ScreenContainer edges={['bottom']} refreshing={session.refreshing} onRefresh={session.refresh}>
@@ -53,7 +55,7 @@ export default function TherapistSessionDetailScreen() {
               {item.exercises.length === 0 ? (
                 <EmptyState title="No exercises" message="This session has no exercises." />
               ) : (
-                item.exercises.map((exercise) => <SessionExerciseCard key={exercise.id} item={exercise} />)
+                item.exercises.map((exercise) => <SessionExerciseCard key={exercise.id} item={exercise} sessionStatus={item.status} />)
               )}
 
               {hasScores ? <InfoNote message={SCORE_DISCLAIMER} /> : null}

@@ -1,8 +1,7 @@
 // Therapist Profile: own name/photo, two real statistics, grouped menu, and a
 // separate Sign Out. No Auth, security or internal identifiers are shown.
 
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useRef } from 'react';
+import { router } from 'expo-router';
 import { Text } from 'react-native';
 
 import { ScreenContainer } from '@/components/ScreenContainer';
@@ -13,26 +12,15 @@ import { SignOutButton } from '@/components/profile/SignOutButton';
 import { ListItem } from '@/components/ui/ListItem';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { useTherapistProfile, useTherapistProfileStats } from '@/hooks/therapist';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { typography } from '@/theme';
 
 export default function TherapistProfileScreen() {
   const profile = useTherapistProfile();
   const stats = useTherapistProfileStats();
 
-  // Refresh name and statistics when returning to this tab, e.g. after
-  // editing My Information (skip the first focus).
-  const focusedOnce = useRef(false);
-  const { refresh: refreshProfile } = profile;
-  const { refresh: refreshStats } = stats;
-  useFocusEffect(
-    useCallback(() => {
-      if (focusedOnce.current) {
-        void refreshProfile();
-        void refreshStats();
-      }
-      focusedOnce.current = true;
-    }, [refreshProfile, refreshStats]),
-  );
+  // Refresh name and statistics when returning, e.g. after My Information.
+  useRefreshOnFocus(profile.refresh, stats.refresh);
 
   return (
     <ScreenContainer

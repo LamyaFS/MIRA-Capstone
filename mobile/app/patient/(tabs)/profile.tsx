@@ -3,8 +3,7 @@
 // separate Sign Out. Never shows internal identifiers, onboarding security
 // fields or Auth metadata.
 
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useRef } from 'react';
+import { router } from 'expo-router';
 import { StyleSheet, Text } from 'react-native';
 
 import { ScreenContainer } from '@/components/ScreenContainer';
@@ -17,6 +16,7 @@ import { ListItem } from '@/components/ui/ListItem';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { CONDITION_LABELS } from '@/constants/labels';
 import { useActiveTherapists, usePatientProfile, usePatientProfileStats } from '@/hooks/patient';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { typography } from '@/theme';
 
 export default function PatientProfileScreen() {
@@ -24,20 +24,8 @@ export default function PatientProfileScreen() {
   const stats = usePatientProfileStats();
   const therapists = useActiveTherapists();
 
-  // Refresh name and statistics when returning to this tab, e.g. after
-  // editing My Information (skip the first focus).
-  const focusedOnce = useRef(false);
-  const { refresh: refreshProfile } = profile;
-  const { refresh: refreshStats } = stats;
-  useFocusEffect(
-    useCallback(() => {
-      if (focusedOnce.current) {
-        void refreshProfile();
-        void refreshStats();
-      }
-      focusedOnce.current = true;
-    }, [refreshProfile, refreshStats]),
-  );
+  // Refresh name, statistics and care team when returning to this tab.
+  useRefreshOnFocus(profile.refresh, stats.refresh, therapists.refresh);
 
   return (
     <ScreenContainer

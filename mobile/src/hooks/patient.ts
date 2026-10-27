@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 
 import { useAuth } from '@/auth/AuthProvider';
 import { AppError } from '@/lib/errors';
+import { isUuid } from '@/lib/parse';
 import {
   fetchActiveAssignments,
   fetchActiveTherapists,
@@ -41,7 +42,7 @@ export function usePatientAssignments() {
 
 export function usePatientAssignment(assignmentId: string | undefined) {
   return useAsyncResource(
-    () => (assignmentId ? fetchAssignment(assignmentId) : Promise.resolve(null)),
+    () => (isUuid(assignmentId) ? fetchAssignment(assignmentId) : Promise.resolve(null)),
     [assignmentId],
   );
 }
@@ -52,7 +53,7 @@ export function usePatientSessions(limit?: number) {
 
 export function usePatientSession(sessionId: string | undefined) {
   return useAsyncResource(
-    () => (sessionId ? fetchSession(sessionId) : Promise.resolve(null)),
+    () => (isUuid(sessionId) ? fetchSession(sessionId) : Promise.resolve(null)),
     [sessionId],
   );
 }

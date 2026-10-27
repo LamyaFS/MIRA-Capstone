@@ -57,6 +57,18 @@ captures/
 *.bag
 *.mcap
 *.db3
+# Exceptions: ONLY these approved, synthetic exercise demonstration videos
+# (illustrated, no real people or patient recordings; cleared for
+# distribution). Exact paths, never wildcards — every other video, including
+# build output and camera recordings, stays ignored. E4 has no video yet.
+!/kiosk/src/assets/exercises/video/ex1.mp4
+!/kiosk/src/assets/exercises/video/ex2.mp4
+!/kiosk/src/assets/exercises/video/ex3.mp4
+!/kiosk/src/assets/exercises/video/ex5.mp4
+!/mobile/assets/exercises/video/ex1.mp4
+!/mobile/assets/exercises/video/ex2.mp4
+!/mobile/assets/exercises/video/ex3.mp4
+!/mobile/assets/exercises/video/ex5.mp4
 
 # -----------------------------------------------------------------------------
 # Node / JavaScript / TypeScript
@@ -231,3 +243,16 @@ tmp/
 temp/
 *.tmp
 *.orig
+
+# Local QA screenshots
+screenshots/
+shots/
+
+# Generic secret files
+secrets*.json
+id_rsa*
+
+# Jetson network agent: never commit Wi-Fi profiles, agent config or the admin PIN hash
+*.nmconnection
+network-agent*.toml
+admin-pin*

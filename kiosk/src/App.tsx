@@ -1,5 +1,5 @@
 // MIRA kiosk: a small state machine.
-//   loading -> signed-out | not-kiosk | ready | connected | error
+//   loading -> signed-out | not-kiosk | ready (welcome -> pair) | connected (run session) | error
 // The kiosk's identity is its own Supabase Auth user; role and session come
 // from the database (never from the UI). On start/refresh it recovers its own
 // active session via get_my_active_kiosk_session().
@@ -8,13 +8,32 @@ import type { Session } from '@supabase/supabase-js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { AdminMenu } from './components/AdminMenu';
+import { Backdrop } from './components/Backdrop';
+import { KioskHeader, type HeaderTone } from './components/KioskHeader';
 import { LoginView } from './components/LoginView';
 import { PairView } from './components/PairView';
-import { SessionView } from './components/SessionView';
+import { SessionRunner } from './components/SessionRunner';
 import { StatusView } from './components/StatusView';
+import { WelcomeView } from './components/WelcomeView';
 import { configError, supabase } from './lib/supabase';
 import { fetchMyActiveSession, fetchMyKioskName, fetchMyRole, signOut } from './services/kiosk';
 import type { KioskView } from './types';
+
+// Header status pill: reflects the real state of this kiosk.
+function headerStatus(view: KioskView): { tone: HeaderTone; label: string } {
+  switch (view.kind) {
+    case 'ready':
+      return { tone: 'ready', label: 'System Ready' };
+    case 'connected':
+      return { tone: 'connected', label: 'Session Connected' };
+    case 'loading':
+      return { tone: 'busy', label: 'Starting…' };
+    case 'error':
+      return { tone: 'offline', label: 'Connection Problem' };
+    default:
+      return { tone: 'setup', label: 'Setup Required' };
+  }
+}
 
 export default function App() {
   const [view, setView] = useState<KioskView>(
@@ -22,6 +41,8 @@ export default function App() {
   );
   const [authSession, setAuthSession] = useState<Session | null>(null);
   const [deviceName, setDeviceName] = useState<string | null>(null);
+  // UI-only: whether a ready kiosk shows code entry instead of the welcome screen.
+  const [pairing, setPairing] = useState(false);
   const requestId = useRef(0);
 
   // Single auth listener.
@@ -107,10 +128,22 @@ export default function App() {
       );
       break;
     case 'ready':
-      content = <PairView onPaired={reload} />;
+      content = pairing ? (
+        <PairView
+          onPaired={() => {
+            setPairing(false);
+            reload();
+          }}
+          onBack={() => setPairing(false)}
+        />
+      ) : (
+        <WelcomeView onStart={() => setPairing(true)} />
+      );
       break;
     case 'connected':
-      content = <SessionView session={view.session} />;
+      // Keyed by session: a new session always starts with fresh runner state.
+      // onClosed re-asks the server (normally: no active session -> pairing).
+      content = <SessionRunner key={view.session.sessionId} session={view.session} onClosed={reload} />;
       break;
     case 'error':
       content = (
@@ -127,10 +160,10 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="topbar">
-        <span className="brand">MIRA</span>
-        {signedIn ? <AdminMenu deviceName={deviceName} onSignOut={handleSignOut} /> : <span />}
-      </header>
+      <Backdrop />
+      <KioskHeader status={headerStatus(view)}>
+        {signedIn ? <AdminMenu deviceName={deviceName} onSignOut={handleSignOut} /> : null}
+      </KioskHeader>
       {content}
     </div>
   );

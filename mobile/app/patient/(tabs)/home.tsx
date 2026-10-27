@@ -15,6 +15,7 @@ import { ResourceState } from '@/components/ui/ResourceState';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { StatRow, StatTile } from '@/components/ui/StatTile';
 import { usePatientAssignments, usePatientProfile, usePatientProgress } from '@/hooks/patient';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { firstName, formatScore, formatSetsReps, greetingForTime } from '@/lib/format';
 import { spacing, typography } from '@/theme';
 
@@ -22,6 +23,7 @@ export default function PatientHomeScreen() {
   const profile = usePatientProfile();
   const assignments = usePatientAssignments();
   const progress = usePatientProgress();
+  useRefreshOnFocus(profile.refresh, assignments.refresh, progress.refresh);
 
   const refreshing = profile.refreshing || assignments.refreshing || progress.refreshing;
   const onRefresh = () => {

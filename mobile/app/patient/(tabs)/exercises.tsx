@@ -11,11 +11,13 @@ import { AssignmentCard } from '@/components/patient/AssignmentCard';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { usePatientAssignments } from '@/hooks/patient';
 import { useStartSession } from '@/hooks/useStartSession';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { spacing, typography } from '@/theme';
 
 export default function PatientExercisesScreen() {
   const assignments = usePatientAssignments();
   const session = useStartSession();
+  useRefreshOnFocus(assignments.refresh);
 
   return (
     <ScreenContainer edges={['top']} refreshing={assignments.refreshing} onRefresh={assignments.refresh}>

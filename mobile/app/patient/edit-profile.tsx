@@ -76,7 +76,7 @@ export default function EditProfileScreen() {
               <Text style={typography.label}>Condition</Text>
               <Text style={typography.body}>{CONDITION_LABELS[me.conditionType]}</Text>
             </Card>
-            <InfoNote message="Your condition and patient code are managed by your therapist. Profile photo upload is coming later." />
+            <InfoNote message="Your condition and patient code are managed by your therapist." />
           </View>
         )}
       </ResourceState>

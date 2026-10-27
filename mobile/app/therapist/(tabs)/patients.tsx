@@ -1,7 +1,7 @@
 // Therapist Patients: actively linked patients from get_my_active_patients().
 
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { router } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { EmptyState } from '@/components/EmptyState';
@@ -11,21 +11,15 @@ import { PatientCard } from '@/components/therapist/PatientCard';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { useTherapistPatients } from '@/hooks/therapist';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { spacing, typography } from '@/theme';
 
 export default function TherapistPatientsScreen() {
   const patients = useTherapistPatients();
   const [query, setQuery] = useState('');
 
-  // Refresh after returning from Add Patient (skip the first focus).
-  const focusedOnce = useRef(false);
-  const { refresh } = patients;
-  useFocusEffect(
-    useCallback(() => {
-      if (focusedOnce.current) void refresh();
-      focusedOnce.current = true;
-    }, [refresh]),
-  );
+  // Refresh after returning from Add Patient / Remove Patient.
+  useRefreshOnFocus(patients.refresh);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();

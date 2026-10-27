@@ -56,3 +56,11 @@ export function asOptionalEmbedded(value: unknown): Record<string, unknown> | nu
   if (Array.isArray(value)) return value.length > 0 ? asRecord(value[0]) : null;
   return asRecord(value);
 }
+
+// Route parameters are user-controllable: a malformed id is treated as "not
+// available" instead of being sent to the database.
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string | null | undefined): value is string {
+  return typeof value === 'string' && UUID_PATTERN.test(value);
+}

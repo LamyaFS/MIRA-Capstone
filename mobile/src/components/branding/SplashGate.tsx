@@ -11,7 +11,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 
-export const MIN_SPLASH_MS = 5_000;
+export const MIN_SPLASH_MS = 2_000;
 
 interface SplashGateValue {
   minimumElapsed: boolean;

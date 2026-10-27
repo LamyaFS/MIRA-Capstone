@@ -118,8 +118,41 @@ Admin exit: press and hold the faint ⚙ (top right) for ~1.5 s → "Sign out th
 
 ## 9. Known limitations
 
-- An active session cannot yet be completed or cancelled from the kiosk (next phase), so the demo kiosk and patient stay "busy" until then; reset via SQL in development if needed.
+- Exercise progress is entered with on-screen DEVELOPMENT controls until movement tracking is connected (Phase 3B).
 - Rate limiting is per device only; a global limit is not implemented.
 - `pairing_attempts` grows over time; a retention/cleanup job is future work.
 - The kiosk keeps its Supabase session in browser storage (dedicated device). Use a locked-down kiosk browser profile in deployment.
 - The admin menu is hidden, not PIN-protected.
+
+## 10. Session execution (Phase 3A)
+
+Migration `20261005120000_kiosk_session_execution.sql` adds one service-only
+function, `kiosk_update_session`, called only by the `kiosk-session` Edge
+Function. No schema changes. `20261012120000_kiosk_require_completed_set.sql`
+replaces it with one change: completing an exercise needs at least one completed
+set (zero progress must be skipped). It refuses to overwrite a function body
+other than the two reviewed versions. The Edge Function applies the same rule
+before calling the database (`kiosk-session/validate.ts`).
+
+- Request: `{ action, session_id, sequence_number?, sets_completed?, repetitions_completed? }`.
+  The device is derived from the signed-in kiosk; the session must be bound to
+  that device and active; exercises are addressed by sequence number.
+- Actions → existing transitions: `start_exercise` (pending → active),
+  `complete_exercise` (active → completed, stores sets completed and total
+  repetitions), `skip_exercise` (pending/active → skipped), `complete_session`
+  (active → completed, only when every exercise is completed or skipped),
+  `end_session` (active → cancelled).
+- Order is enforced server-side (current exercise = lowest pending/active
+  sequence number). Retries return `already: true` without changing anything.
+- Locks: device → session → session exercise. Never writes scores or feedback.
+- Kiosk UI: overview → preparation → 3-2-1 countdown → exercise (development
+  controls) → … → Session Complete → Finish (back to pairing). **End Session**
+  and **Skip Exercise** ask for confirmation.
+- Recovery: on start the kiosk reloads its own active session; exercise
+  statuses come from the server. Live repetition counters are kiosk-local and
+  restart from zero after a reload.
+- Phase 3B boundary: `kiosk/src/execution/exerciseProgress.ts` — progress only
+  changes through `ProgressEvent`s; the pose/ML pipeline will emit the same
+  events instead of the development buttons.
+
+Live test: [kiosk-live-test-checklist.md](kiosk-live-test-checklist.md).

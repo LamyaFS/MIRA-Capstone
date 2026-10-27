@@ -3,11 +3,20 @@
 // * Pairing goes through the trusted pair-session Edge Function.
 // * The active session comes from the auth.uid()-scoped RPC
 //   get_my_active_kiosk_session(); the kiosk has no table SELECT access.
+// * Exercise/session progress goes through the trusted kiosk-session Edge
+//   Function; the kiosk never writes sessions or exercises directly.
 
 import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 
 import { supabase } from '../lib/supabase';
-import type { KioskSession, KioskSessionExercise, PairSessionRequest, PairSessionResponse } from '../types';
+import type {
+  KioskSession,
+  KioskSessionExercise,
+  PairSessionRequest,
+  PairSessionResponse,
+  SessionUpdateRequest,
+  SessionUpdateResponse,
+} from '../types';
 
 const GENERIC = 'Something went wrong. Please try again.';
 const OFFLINE = 'MIRA is offline. Check the network connection and try again.';
@@ -90,10 +99,14 @@ export async function fetchMyKioskName(userId: string): Promise<string | null> {
   return isRecord(data) && typeof data.full_name === 'string' ? data.full_name : null;
 }
 
-export async function pairSession(request: PairSessionRequest): Promise<PairSessionResponse> {
+type InvokeResult = { ok: true; data: unknown } | { ok: false; message: string; code: string | null };
+
+// Calls a trusted Edge Function with the kiosk's session token. Edge Functions
+// return deliberately safe, user-facing messages; anything else is generic.
+async function invoke(name: string, body: Record<string, unknown>): Promise<InvokeResult> {
   try {
-    const { error } = await supabase.functions.invoke('pair-session', { body: { code: request.code } });
-    if (!error) return { ok: true };
+    const { data, error } = await supabase.functions.invoke(name, { body });
+    if (!error) return { ok: true, data };
     if (error instanceof FunctionsHttpError) {
       try {
         const payload: unknown = await error.context.json();
@@ -110,4 +123,42 @@ export async function pairSession(request: PairSessionRequest): Promise<PairSess
   } catch {
     return { ok: false, message: GENERIC, code: null };
   }
+}
+
+export async function pairSession(request: PairSessionRequest): Promise<PairSessionResponse> {
+  const result = await invoke('pair-session', { code: request.code });
+  return result.ok ? { ok: true } : result;
+}
+
+function optNum(record: Record<string, unknown>, key: string): number | null {
+  const value = record[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+// Exercise/session progress through the trusted kiosk-session Edge Function.
+export async function updateSession(request: SessionUpdateRequest): Promise<SessionUpdateResponse> {
+  const body: Record<string, unknown> = { action: request.action, session_id: request.sessionId };
+  if (request.action === 'start_exercise' || request.action === 'skip_exercise' || request.action === 'complete_exercise') {
+    body.sequence_number = request.sequenceNumber;
+  }
+  if (request.action === 'complete_exercise') {
+    body.sets_completed = request.setsCompleted;
+    body.repetitions_completed = request.repetitionsCompleted;
+  }
+  const result = await invoke('kiosk-session', body);
+  if (!result.ok) return result;
+  if (!isRecord(result.data) || typeof result.data.status !== 'string') {
+    return { ok: false, message: GENERIC, code: null };
+  }
+  const data = result.data;
+  return {
+    ok: true,
+    result: {
+      status: str(data, 'status'),
+      already: data.already === true,
+      completedExercises: optNum(data, 'completed_exercises'),
+      skippedExercises: optNum(data, 'skipped_exercises'),
+      totalExercises: optNum(data, 'total_exercises'),
+    },
+  };
 }

@@ -4,8 +4,8 @@
 // "Remove Patient" ends only this therapist's relationship (remove-patient Edge
 // Function); the patient's account and history are preserved.
 
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { EmptyState } from '@/components/EmptyState';
@@ -24,6 +24,7 @@ import { SectionHeader } from '@/components/ui/SectionHeader';
 import { StatRow, StatTile } from '@/components/ui/StatTile';
 import { CONDITION_LABELS } from '@/constants/labels';
 import { useTherapistNotes, useTherapistPatient } from '@/hooks/therapist';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { formatScore } from '@/lib/format';
 import { computeProgressSummary } from '@/services/progress';
 import { deactivatePrescription, removePatient } from '@/services/therapistActions';
@@ -42,19 +43,10 @@ export default function TherapistPatientDetailScreen() {
   const [removing, setRemoving] = useState(false);
   const removeInFlight = useRef(false); // guards against double submission
 
-  // Refresh when returning from the note / prescription editors (skip first focus).
-  const focusedOnce = useRef(false);
-  const { refresh: refreshNotes } = notes;
+  // Refresh when returning from the note / prescription editors.
+  useRefreshOnFocus(detail.refresh, notes.refresh);
   const { refresh: refreshDetail } = detail;
-  useFocusEffect(
-    useCallback(() => {
-      if (focusedOnce.current) {
-        void refreshNotes();
-        void refreshDetail();
-      }
-      focusedOnce.current = true;
-    }, [refreshNotes, refreshDetail]),
-  );
+  const deactivateInFlight = useRef(false); // one deactivation at a time
 
   function confirmDeactivate(assignmentId: string, exerciseName: string) {
     Alert.alert(
@@ -66,11 +58,17 @@ export default function TherapistPatientDetailScreen() {
           text: 'Deactivate',
           style: 'destructive',
           onPress: async () => {
+            if (deactivateInFlight.current) return;
+            deactivateInFlight.current = true;
             setDeactivatingId(assignmentId);
-            const result = await deactivatePrescription(assignmentId);
-            setDeactivatingId(null);
-            if (!result.ok) Alert.alert('Could not deactivate', result.message);
-            void refreshDetail();
+            try {
+              const result = await deactivatePrescription(assignmentId);
+              if (!result.ok) Alert.alert('Could not deactivate', result.message);
+            } finally {
+              deactivateInFlight.current = false;
+              setDeactivatingId(null);
+              void refreshDetail();
+            }
           },
         },
       ],

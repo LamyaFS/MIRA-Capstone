@@ -8,6 +8,8 @@
   },
   "scripts": {
     "seed:demo": "node --env-file-if-exists=scripts/seed.env scripts/seed-demo-users.mts seed",
-    "verify:demo": "node --env-file-if-exists=scripts/seed.env scripts/seed-demo-users.mts verify"
+    "verify:demo": "node --env-file-if-exists=scripts/seed.env scripts/seed-demo-users.mts verify",
+    "seed:kiosk": "node --env-file-if-exists=scripts/seed.env scripts/seed-demo-users.mts seed-kiosk",
+    "verify:kiosk": "node --env-file-if-exists=scripts/seed.env scripts/seed-demo-users.mts verify-kiosk"
   }
 }

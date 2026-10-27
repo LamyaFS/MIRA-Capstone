@@ -16,12 +16,14 @@ import { ResourceState } from '@/components/ui/ResourceState';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { StatRow, StatTile } from '@/components/ui/StatTile';
 import { useTherapistDashboard, useTherapistProfile } from '@/hooks/therapist';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { greetingForTime } from '@/lib/format';
 import { spacing, typography } from '@/theme';
 
 export default function TherapistHomeScreen() {
   const profile = useTherapistProfile();
   const dashboard = useTherapistDashboard();
+  useRefreshOnFocus(profile.refresh, dashboard.refresh);
 
   return (
     <ScreenContainer

@@ -16,11 +16,13 @@ import { SectionHeader } from '@/components/ui/SectionHeader';
 import { StatRow, StatTile } from '@/components/ui/StatTile';
 import { SCORE_DISCLAIMER, SCORE_LABELS } from '@/constants/labels';
 import { usePatientProgress } from '@/hooks/patient';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { formatScore } from '@/lib/format';
 import { spacing, typography } from '@/theme';
 
 export default function PatientProgressScreen() {
   const progress = usePatientProgress();
+  useRefreshOnFocus(progress.refresh);
 
   return (
     <ScreenContainer edges={['top']} refreshing={progress.refreshing} onRefresh={progress.refresh}>

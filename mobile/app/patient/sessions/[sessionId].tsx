@@ -24,12 +24,14 @@ import {
 } from '@/constants/labels';
 import { usePatientSession } from '@/hooks/patient';
 import { useCancelSession } from '@/hooks/useCancelSession';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { formatDateTime } from '@/lib/format';
 import { spacing, typography } from '@/theme';
 
 export default function SessionDetailScreen() {
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
   const session = usePatientSession(sessionId);
+  useRefreshOnFocus(session.refresh);
 
   // After cancelling, stay here: the refreshed session shows "Cancelled".
   const { refresh } = session;
@@ -62,12 +64,12 @@ export default function SessionDetailScreen() {
               </Card>
 
               {item.status === 'pending' ? (
-                <InfoNote message="Waiting for the MIRA system to connect. Exercise execution will begin once MIRA connects to this session." />
+                <InfoNote message="Waiting for MIRA to connect. Exercises begin once this session is connected to the MIRA screen." />
               ) : null}
 
               <SectionHeader title="Exercises" />
               {item.exercises.map((exercise) => (
-                <SessionExerciseCard key={exercise.id} item={exercise} />
+                <SessionExerciseCard key={exercise.id} item={exercise} sessionStatus={item.status} />
               ))}
 
               {hasScores ? <InfoNote message={SCORE_DISCLAIMER} /> : null}

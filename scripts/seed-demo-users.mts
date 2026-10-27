@@ -1,7 +1,11 @@
 // MIRA — development-only demo user seeding / verification.
 //
-//   npm run seed:demo     create or repair the two synthetic demo accounts
-//   npm run verify:demo   read-only check of the demo accounts
+//   npm run seed:demo                     create or repair the two synthetic demo accounts
+//                                         (+ the demo kiosk if MIRA_DEMO_KIOSK_PASSWORD is set)
+//   npm run verify:demo                   read-only check of the demo accounts
+//   npm run seed:kiosk -- <project-ref>   KIOSK ONLY: create/verify the demo kiosk account,
+//                                         kiosk profile and device; touches nothing else
+//   npm run verify:kiosk -- <project-ref> read-only check of the demo kiosk only
 //
 // SAFETY
 // * Trusted developer tool: uses the Supabase SERVER secret key from the local,
@@ -14,6 +18,8 @@
 //   public.provision_patient_account (backend-generated patient_code, active
 //   therapist link), and all constraints/triggers stay in force.
 // * Never prints passwords, tokens, keys or internal UUIDs.
+// * Kiosk-only modes require the target project ref on the command line and
+//   refuse to run if SUPABASE_URL points at a different project.
 
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 
@@ -103,6 +109,26 @@ function createAdminClient(): SupabaseClient {
   return createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
+}
+
+// Project identity: the ref given on the command line must match SUPABASE_URL
+// (https://<ref>.supabase.co). A local stack (127.0.0.1 / localhost) must be
+// named explicitly as "local".
+function assertProjectRef(expected: string | undefined): void {
+  if (!expected) fail('Pass the target project ref, e.g. "npm run seed:kiosk -- <project-ref>".');
+  let host = '';
+  try {
+    host = new URL(process.env.SUPABASE_URL ?? '').hostname;
+  } catch {
+    fail('SUPABASE_URL is not a valid URL.');
+  }
+  const actual =
+    host === '127.0.0.1' || host === 'localhost' ? 'local' : /^([a-z0-9]{20})\.supabase\.co$/.exec(host)?.[1];
+  if (!actual) fail('SUPABASE_URL is not a Supabase project URL.');
+  if (actual !== expected) {
+    fail(`SUPABASE_URL targets project "${actual}", not "${expected}". Aborting without changes.`);
+  }
+  console.log(`Target project: ${actual}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -518,6 +544,93 @@ async function verifyKiosk(admin: SupabaseClient, check: (label: string, passed:
     .eq('profile_id', kioskUser.id)
     .maybeSingle();
   check(`Device row exists and is active (${KIOSK.deviceCode})`, Boolean(device?.is_active));
+  check(`Device code is ${KIOSK.deviceCode}`, device?.device_code === KIOSK.deviceCode);
+}
+
+// ---------------------------------------------------------------------------
+// Kiosk only (seed:kiosk / verify:kiosk)
+// ---------------------------------------------------------------------------
+
+// Strictly additive: creates what is missing, never resets an existing kiosk
+// password, never re-enables a disabled device, and refuses any conflict
+// (wrong role, a different device on the kiosk profile, or MIRA-DEMO-01
+// belonging to another profile). Reads/writes ONLY the kiosk's own rows.
+async function provisionKioskOnly(admin: SupabaseClient): Promise<void> {
+  console.log('Kiosk (kiosk-only mode: therapist and patient accounts are not touched)');
+
+  // All conflicts are checked BEFORE anything is created or changed.
+  const existingUser = await findAuthUser(admin, KIOSK.email);
+  const { data: codeOwner, error: codeError } = await admin
+    .from('devices')
+    .select('profile_id')
+    .eq('device_code', KIOSK.deviceCode)
+    .maybeSingle();
+  if (codeError) dbError('Read device code', codeError);
+  if (codeOwner && codeOwner.profile_id !== existingUser?.id) {
+    fail(`Device code ${KIOSK.deviceCode} already belongs to another account. Aborting without changes.`);
+  }
+
+  let user: User;
+  if (existingUser) {
+    user = existingUser;
+    const { data: profile, error } = await admin.from('profiles').select('role').eq('id', user.id).maybeSingle();
+    if (error) dbError('Read kiosk profile', error);
+    if (profile && profile.role !== 'kiosk') {
+      fail(`The demo kiosk email is linked to a "${profile.role}" profile. Aborting without changes.`);
+    }
+    const { data: device, error: deviceError } = await admin
+      .from('devices')
+      .select('device_code, is_active')
+      .eq('profile_id', user.id)
+      .maybeSingle();
+    if (deviceError) dbError('Read kiosk device', deviceError);
+    if (device && device.device_code !== KIOSK.deviceCode) {
+      fail(`The demo kiosk is linked to a different device (${device.device_code}). Aborting without changes.`);
+    }
+    if (device && !device.is_active) {
+      fail(`Device ${KIOSK.deviceCode} is disabled. Re-enable it deliberately; nothing was changed.`);
+    }
+    if (!user.email_confirmed_at) {
+      const { error: confirmError } = await admin.auth.admin.updateUserById(user.id, { email_confirm: true });
+      if (confirmError) dbError('Confirm kiosk email', confirmError);
+      report('Kiosk Auth user (email confirmed; password unchanged)', 'updated');
+    } else {
+      report('Kiosk Auth user (password unchanged)', 'already existed');
+    }
+  } else {
+    const { data, error } = await admin.auth.admin.createUser({
+      email: KIOSK.email,
+      password: demoPassword(KIOSK.passwordEnv),
+      email_confirm: true, // development-only: the demo inbox does not exist
+    });
+    if (error || !data.user) dbError('Create kiosk Auth user', error);
+    user = data.user;
+    report('Kiosk Auth user', 'created');
+  }
+
+  // Profile + device (conflicts were refused above; ensureKiosk re-checks role).
+  await ensureKiosk(admin, user);
+}
+
+async function verifyKioskOnly(admin: SupabaseClient): Promise<boolean> {
+  let ok = true;
+  const check = (label: string, passed: boolean) => {
+    console.log(`  ${passed ? 'PASS' : 'FAIL'}  ${label}`);
+    if (!passed) ok = false;
+  };
+  const user = await findAuthUser(admin, KIOSK.email);
+  if (!user) {
+    console.log('Kiosk');
+    check('Auth user exists', false);
+    return false;
+  }
+  await verifyKiosk(admin, check);
+  const { data: owners } = await admin.from('devices').select('profile_id').eq('device_code', KIOSK.deviceCode);
+  check(
+    `${KIOSK.deviceCode} belongs to the demo kiosk only`,
+    (owners ?? []).length === 1 && owners?.[0]?.profile_id === user.id,
+  );
+  return ok;
 }
 
 // ---------------------------------------------------------------------------
@@ -548,11 +661,12 @@ async function seed(admin: SupabaseClient): Promise<void> {
 
 async function main(): Promise<void> {
   const mode = process.argv[2];
-  if (mode !== 'seed' && mode !== 'verify') {
-    fail('Usage: seed-demo-users.mts <seed|verify>');
+  if (mode !== 'seed' && mode !== 'verify' && mode !== 'seed-kiosk' && mode !== 'verify-kiosk') {
+    fail('Usage: seed-demo-users.mts <seed | verify | seed-kiosk <project-ref> | verify-kiosk <project-ref>>');
   }
+  if (mode === 'seed-kiosk' || mode === 'verify-kiosk') assertProjectRef(process.argv[3]);
 
-  if (mode === 'seed' && process.env.MIRA_ALLOW_DEMO_SEED !== 'true') {
+  if ((mode === 'seed' || mode === 'seed-kiosk') && process.env.MIRA_ALLOW_DEMO_SEED !== 'true') {
     console.error(
       'Refusing to seed: set MIRA_ALLOW_DEMO_SEED=true (development projects only). No changes were made.',
     );
@@ -561,6 +675,23 @@ async function main(): Promise<void> {
   }
 
   const admin = createAdminClient();
+
+  if (mode === 'seed-kiosk') {
+    // Only the kiosk password is required (used only when the account is new).
+    demoPassword(KIOSK.passwordEnv);
+    console.log('MIRA demo kiosk seed (synthetic kiosk account and device only)\n');
+    await provisionKioskOnly(admin);
+    console.log('\nDone. Run "npm run verify:kiosk -- <project-ref>" to check the result.');
+    return;
+  }
+
+  if (mode === 'verify-kiosk') {
+    console.log('MIRA demo kiosk verification (read-only)\n');
+    const ok = await verifyKioskOnly(admin);
+    console.log(ok ? '\nAll checks passed.' : '\nSome checks failed.');
+    if (!ok) process.exitCode = 1;
+    return;
+  }
 
   if (mode === 'seed') {
     demoPassword(THERAPIST.passwordEnv);

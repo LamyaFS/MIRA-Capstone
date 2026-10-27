@@ -10,6 +10,7 @@ import { SessionCard } from '@/components/patient/SessionCard';
 import { FilterChips } from '@/components/ui/FilterChips';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { useTherapistSessions } from '@/hooks/therapist';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { spacing, typography } from '@/theme';
 
 type Filter = 'all' | 'active' | 'completed';
@@ -22,6 +23,7 @@ const FILTERS = [
 
 export default function TherapistSessionsScreen() {
   const sessions = useTherapistSessions();
+  useRefreshOnFocus(sessions.refresh);
   const [filter, setFilter] = useState<Filter>('all');
 
   const filtered = useMemo(

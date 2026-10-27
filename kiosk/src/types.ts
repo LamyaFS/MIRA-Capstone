@@ -35,3 +35,34 @@ export type KioskView =
   | { kind: 'ready' }
   | { kind: 'connected'; session: KioskSession }
   | { kind: 'error'; message: string };
+
+// ---------------------------------------------------------------------------
+// Session execution (kiosk-session Edge Function). The device is derived from
+// the signed-in kiosk on the server; exercises are addressed by sequence number.
+// ---------------------------------------------------------------------------
+
+export type ExerciseAction = 'start_exercise' | 'complete_exercise' | 'skip_exercise';
+export type SessionAction = 'complete_session' | 'end_session';
+
+export type SessionUpdateRequest =
+  | { action: 'start_exercise' | 'skip_exercise'; sessionId: string; sequenceNumber: number }
+  | {
+      action: 'complete_exercise';
+      sessionId: string;
+      sequenceNumber: number;
+      setsCompleted: number;
+      repetitionsCompleted: number;
+    }
+  | { action: SessionAction; sessionId: string };
+
+export interface SessionUpdateResult {
+  status: string; // resulting status of the exercise or session
+  already: boolean; // true when this was a safe retry of an action already applied
+  completedExercises: number | null; // complete_session only
+  skippedExercises: number | null;
+  totalExercises: number | null;
+}
+
+export type SessionUpdateResponse =
+  | { ok: true; result: SessionUpdateResult }
+  | { ok: false; message: string; code: string | null };

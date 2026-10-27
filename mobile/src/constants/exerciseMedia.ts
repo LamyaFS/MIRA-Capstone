@@ -1,15 +1,21 @@
-// Central mapping from exercise -> bundled illustration.
-// This is the ONLY place that require()s exercise images.
+// Central mapping from exercise -> bundled media (illustrations and
+// demonstration videos). This is the ONLY place that require()s exercise
+// media; React Native needs static require() calls, so every file is listed.
 //
-// Exercises are identified primarily by their stable `code` (E1–E5, seeded by
-// the exercises migration). Names are a fallback, normalised and aliased,
-// because the image files use slightly different names than the database:
-//   ex2.png "Side Bend"       = E2 "Lateral Trunk Tilt"
-//   ex4.png "Pelvis Rotation" = E4 "Pelvic Rotation"
+// Exercises are identified by their stable `code` (E1–E5), with the
+// normalised/aliased name as a fallback (see exerciseCodes.ts).
 
 import type { ImageSourcePropType } from 'react-native';
 
-type ExerciseCode = 'E1' | 'E2' | 'E3' | 'E4' | 'E5';
+import {
+  exerciseVideoInfo,
+  resolveExerciseCode,
+  type ExerciseCode,
+  type ExerciseRef,
+  type ExerciseVideoInfo,
+} from './exerciseCodes';
+
+export type { ExerciseRef } from './exerciseCodes';
 
 const IMAGES_BY_CODE: Record<ExerciseCode, ImageSourcePropType> = {
   E1: require('../../assets/exercises/ex1.png'), // Arm Lift
@@ -19,36 +25,31 @@ const IMAGES_BY_CODE: Record<ExerciseCode, ImageSourcePropType> = {
   E5: require('../../assets/exercises/ex5.png'), // Squat
 };
 
-// Normalised exercise names (and known aliases) -> code.
-const CODE_BY_NAME: Record<string, ExerciseCode> = {
-  'arm lift': 'E1',
-  'lateral trunk tilt': 'E2',
-  'side bend': 'E2',
-  'trunk rotation': 'E3',
-  'pelvic rotation': 'E4',
-  'pelvis rotation': 'E4',
-  squat: 'E5',
+// Must match EXERCISE_VIDEO_FILES in exerciseCodes.ts (checked by its tests).
+// E4 has no video yet.
+const VIDEO_ASSETS: Partial<Record<ExerciseCode, number>> = {
+  E1: require('../../assets/exercises/video/ex1.mp4'), // Arm Lift
+  E2: require('../../assets/exercises/video/ex2.mp4'), // Lateral Trunk Tilt
+  E3: require('../../assets/exercises/video/ex3.mp4'), // Trunk Rotation
+  E5: require('../../assets/exercises/video/ex5.mp4'), // Squat
 };
-
-function normalize(value: string): string {
-  return value.trim().toLowerCase().replace(/[\s_-]+/g, ' ');
-}
-
-function isExerciseCode(value: string): value is ExerciseCode {
-  return value in IMAGES_BY_CODE;
-}
-
-export interface ExerciseRef {
-  code?: string | null;
-  name?: string | null;
-}
 
 // Returns the bundled illustration for an exercise, or null if none matches
 // (callers then fall back to the icon placeholder).
-export function getExerciseImage({ code, name }: ExerciseRef): ImageSourcePropType | null {
-  const normalizedCode = code?.trim().toUpperCase();
-  if (normalizedCode && isExerciseCode(normalizedCode)) return IMAGES_BY_CODE[normalizedCode];
+export function getExerciseImage(ref: ExerciseRef): ImageSourcePropType | null {
+  const code = resolveExerciseCode(ref);
+  return code ? IMAGES_BY_CODE[code] : null;
+}
 
-  const byName = name ? CODE_BY_NAME[normalize(name)] : undefined;
-  return byName ? IMAGES_BY_CODE[byName] : null;
+export interface ExerciseVideoAsset extends ExerciseVideoInfo {
+  source: number; // bundled asset module id (expo-video accepts it directly)
+}
+
+// Returns the bundled demonstration video, or null when the exercise has none
+// (callers then show the illustration and written instructions instead).
+export function getExerciseVideo(ref: ExerciseRef): ExerciseVideoAsset | null {
+  const code = resolveExerciseCode(ref);
+  const info = exerciseVideoInfo(ref);
+  const source = code ? VIDEO_ASSETS[code] : undefined;
+  return info && source !== undefined ? { ...info, source } : null;
 }
