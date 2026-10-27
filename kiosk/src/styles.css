@@ -731,3 +731,146 @@ button.plan-item:active:not(:disabled) { background: var(--sky-soft); }
   .spinner { animation: none; }
   .ring-progress { animation: none; stroke-dashoffset: 0; }
 }
+
+/* ------------------------------------------------------------- admin menu */
+.admin-panel-title { margin: 0; display: flex; align-items: center; justify-content: center; gap: 0.8rem; font-size: 2.2rem; }
+.admin-panel-sub { margin: 0; font-size: max(13px, 1.3rem); color: var(--muted); }
+.admin-item { justify-content: flex-start; min-height: max(56px, 5rem); font-size: 1.7rem; }
+.admin-item-lock { margin-left: auto; color: var(--muted); }
+
+/* PIN prompt */
+.pin-card {
+  width: min(42rem, calc(100vw - 4rem)); max-height: calc(100vh - 4rem); overflow-y: auto;
+  display: flex; flex-direction: column; align-items: center; gap: 1.1rem; padding: 2.2rem 2.4rem; text-align: center; background: #fff;
+}
+.pin-icon { color: var(--blue); }
+.pin-title { margin: 0; font-size: 2.4rem; }
+.pin-purpose { margin: 0; font-size: max(13px, 1.4rem); color: var(--navy-soft); }
+.pin-dots { display: flex; gap: 1rem; padding: 0.6rem 0; }
+.pin-dot { width: 1.8rem; height: 1.8rem; border-radius: 50%; border: 2px solid var(--line-strong); background: #fff; }
+.pin-dot-on { background: var(--navy); border-color: var(--navy); }
+.pin-dot-optional { border-style: dashed; }
+.pin-status { min-height: 2.6rem; display: flex; align-items: center; justify-content: center; gap: 0.6rem; font-size: max(13px, 1.3rem); color: var(--muted); }
+.pin-error { color: var(--danger); font-weight: 600; }
+.pin-message { display: flex; align-items: center; gap: 0.8rem; text-align: left; }
+.pin-message .icon { width: 2rem; height: 2rem; flex-shrink: 0; }
+.pin-keypad { width: min(28rem, 100%); display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.8rem; }
+.pin-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; margin-top: 0.4rem; }
+.pin-actions .btn { min-width: 12rem; }
+.pin-dev-bypass { font-size: max(13px, 1.2rem); min-height: 44px; text-decoration: underline; }
+
+/* ------------------------------------------------------ admin full screen */
+.admin-screen {
+  position: fixed; inset: 0; z-index: 20; container: adminscreen / inline-size;
+  display: flex; flex-direction: column; gap: 1.2rem; padding: 1.6rem 3rem 2rem;
+  overflow-y: auto; overscroll-behavior: contain;
+  background: linear-gradient(180deg, #f5faff 0%, #eef6fe 55%, #e6f1fc 100%);
+}
+.admin-screen-head { display: flex; align-items: center; gap: 1.4rem; }
+.admin-screen-head .icon-circle { color: var(--blue); }
+.admin-screen-title { margin: 0; font-size: 3rem; font-weight: 800; }
+.admin-screen-sub { margin: 0.2rem 0 0; font-size: max(13px, 1.3rem); color: var(--muted); }
+.admin-close { margin-left: auto; }
+
+.dev-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.8rem 1.4rem; padding: 0.9rem 1.4rem;
+  border-radius: var(--radius-sm); background: #fef3c7; color: #6b4300; border: 1px dashed #e0b84a; font-size: max(13px, 1.3rem);
+}
+.dev-banner .btn { margin-left: auto; }
+
+.wifi-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 1.6rem; align-items: start; }
+.wifi-status, .wifi-networks { padding: 1.8rem 2rem; display: flex; flex-direction: column; gap: 1.2rem; }
+.wifi-loading, .wifi-empty { display: flex; align-items: center; gap: 0.8rem; margin: 0; font-size: max(13px, 1.4rem); color: var(--muted); }
+.wifi-current { display: flex; align-items: center; gap: 1.2rem; padding: 1.2rem; border-radius: var(--radius-sm); background: #f1f4f8; }
+.wifi-current .icon-circle { color: var(--muted); background: #e3e8ef; }
+.wifi-current-on { background: var(--green-soft); }
+.wifi-current-on .icon-circle { color: #16a34a; background: #c9efd6; }
+.wifi-current-text { display: flex; flex-direction: column; min-width: 0; }
+.wifi-current-state { font-size: max(13px, 1.3rem); color: var(--navy-soft); }
+.wifi-current-ssid { font-size: 2rem; overflow-wrap: anywhere; }
+.wifi-facts { margin: 0; display: grid; gap: 0.2rem; }
+.wifi-facts > div { display: grid; grid-template-columns: 9rem 1fr; align-items: center; gap: 1rem; padding: 0.7rem 0; border-top: 1px solid var(--line); }
+.wifi-facts dt { font-size: max(13px, 1.3rem); color: var(--muted); }
+.wifi-facts dd { margin: 0; display: flex; align-items: center; gap: 0.6rem; font-size: max(13px, 1.4rem); font-weight: 600; }
+.connectivity-full { color: var(--green-text); }
+.connectivity-limited { color: #8a5300; }
+.connectivity-none { color: var(--danger); }
+.wifi-status-actions { display: flex; flex-wrap: wrap; gap: 1rem; }
+.wifi-status-actions .btn { min-height: max(56px, 4.8rem); }
+
+.wifi-networks-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.wifi-networks-head .card-heading { margin: 0; }
+.wifi-notice { max-width: none; }
+.wifi-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.7rem; }
+.wifi-row {
+  width: 100%; min-height: max(60px, 6rem); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 1.4rem;
+  padding: 0.8rem 1.4rem; border-radius: var(--radius-sm); border: 2px solid var(--line); background: #fff; text-align: left;
+}
+.wifi-row:active:not(:disabled) { background: var(--sky-soft); }
+.wifi-row:disabled { opacity: 1; cursor: default; }
+.wifi-row:disabled:not(.wifi-row-current) .wifi-row-text { opacity: 0.6; }
+.wifi-row-current { border-color: #9fdcb2; background: #f3fbf6; }
+.wifi-row-text { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
+.wifi-row-ssid { font-size: 1.6rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wifi-row-meta { display: flex; align-items: center; gap: 0.5rem; font-size: max(12px, 1.2rem); color: var(--muted); }
+.wifi-row-meta .icon { width: 1.4rem; height: 1.4rem; }
+.wifi-row-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
+.tag { padding: 0.3rem 0.9rem; border-radius: 999px; font-size: max(12px, 1.1rem); font-weight: 700; background: #eef1f5; color: var(--muted); }
+.tag-on { background: var(--green-soft); color: var(--green-text); }
+.tag-dev { background: #fef3c7; color: #8a5300; }
+.signal-bars { width: 2.6rem; height: 2.1rem; flex-shrink: 0; }
+.signal-bar-on { fill: var(--blue); }
+.signal-bar-off { fill: #d6dee8; }
+
+.wifi-unavailable { align-self: center; width: min(56rem, 100%); padding: 2.6rem; display: flex; flex-direction: column; align-items: center; gap: 1rem; text-align: center; }
+.wifi-unavailable .icon-circle { color: var(--danger); background: var(--danger-soft); }
+.wifi-help { margin: 0; font-size: max(13px, 1.3rem); color: var(--muted); }
+
+.attempt-card { width: min(48rem, calc(100vw - 4rem)); display: flex; flex-direction: column; align-items: center; gap: 1.2rem; padding: 2.6rem; text-align: center; background: #fff; }
+.attempt-failed-icon { color: var(--danger); background: var(--danger-soft); }
+
+/* Connect sheet with the on-screen keyboard */
+.sheet-overlay { align-items: flex-end; z-index: 30; }
+.connect-sheet {
+  width: min(110rem, 100vw); max-height: 100vh; overflow-y: auto; border-radius: var(--radius) var(--radius) 0 0;
+  display: flex; flex-direction: column; gap: 1rem; padding: 1.6rem 2.4rem 1.8rem; background: #fff;
+}
+.connect-head { display: flex; align-items: center; gap: 1.2rem; }
+.connect-head .icon-circle { color: var(--blue); }
+.connect-head-text { min-width: 0; }
+.connect-title { margin: 0; font-size: 2.2rem; overflow-wrap: anywhere; }
+.connect-security { display: flex; align-items: center; gap: 0.5rem; font-size: max(13px, 1.3rem); color: var(--muted); }
+.connect-security .icon { width: 1.4rem; height: 1.4rem; }
+.connect-note { margin: 0; font-size: max(13px, 1.3rem); color: var(--navy-soft); }
+.connect-field { font-size: max(13px, 1.3rem); }
+.password-row { display: flex; gap: 1rem; }
+.password-row input { flex: 1; min-width: 0; font-size: 2rem; letter-spacing: 0.08em; user-select: text; -webkit-user-select: text; }
+.password-toggle { min-width: 0; min-height: max(48px, 4.4rem); padding: 0 1.4rem; font-size: 1.4rem; }
+.password-hint { margin: 0; font-size: max(12px, 1.2rem); color: var(--muted); }
+.password-hint-problem { color: var(--danger); }
+.connect-actions { display: flex; justify-content: flex-end; gap: 1rem; }
+.connect-actions .btn { min-width: 14rem; }
+
+.osk { display: flex; flex-direction: column; gap: 0.6rem; padding: 1rem; border-radius: var(--radius-sm); background: #eef2f7; }
+.osk-row { display: flex; justify-content: center; gap: 0.6rem; }
+.osk-key {
+  flex: 1 1 0; max-width: 7.4rem; min-height: max(48px, 5rem); border-radius: 0.8rem; border: 1px solid #d2dbe6; background: #fff;
+  font-size: 2rem; font-weight: 600; color: var(--navy); display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 0.15rem 0 #c9d3df;
+}
+.osk-key:active:not(:disabled) { background: var(--sky); box-shadow: none; transform: translateY(1px); }
+.osk-key .icon { width: 2.2rem; height: 2.2rem; }
+.osk-wide { flex-grow: 1.5; max-width: 11rem; font-size: 1.5rem; }
+.osk-mode { background: #e3e9f1; }
+.osk-shift-once { background: var(--sky); border-color: var(--line-strong); }
+.osk-shift-caps { background: var(--blue); color: #fff; border-color: var(--blue); }
+.osk-space { flex: 5 1 0; max-width: 40rem; font-size: 1.4rem; color: var(--muted); }
+.osk-enter { flex: 2 1 0; max-width: 16rem; background: var(--gradient-primary); color: #fff; border: none; font-size: 1.6rem; }
+.osk-enter:disabled { opacity: 0.5; }
+
+@container adminscreen (width < 84rem) {
+  .wifi-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .osk-key:active:not(:disabled) { transform: none; }
+}

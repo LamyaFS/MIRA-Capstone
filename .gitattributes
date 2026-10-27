@@ -11,3 +11,6 @@
 *.md text eol=lf
 
 *.ps1 text eol=crlf
+
+# Files deployed to the Jetson (systemd units, polkit rules, Python, configs)
+jetson/** text eol=lf

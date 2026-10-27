@@ -7,6 +7,7 @@
 import type { Session } from '@supabase/supabase-js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { adminItems } from './admin/visibility';
 import { AdminMenu } from './components/AdminMenu';
 import { Backdrop } from './components/Backdrop';
 import { KioskHeader, type HeaderTone } from './components/KioskHeader';
@@ -43,6 +44,12 @@ export default function App() {
   const [deviceName, setDeviceName] = useState<string | null>(null);
   // UI-only: whether a ready kiosk shows code entry instead of the welcome screen.
   const [pairing, setPairing] = useState(false);
+  // Admin gear: hidden by the session runner during countdown / live exercise.
+  const [adminAllowed, setAdminAllowed] = useState(true);
+  // Protected recovery route: the connection-problem screen can open Wi-Fi
+  // Settings (still behind the admin PIN).
+  const [adminRequest, setAdminRequest] = useState<'wifi' | null>(null);
+  const clearAdminRequest = useCallback(() => setAdminRequest(null), []);
   const requestId = useRef(0);
 
   // Single auth listener.
@@ -143,7 +150,9 @@ export default function App() {
     case 'connected':
       // Keyed by session: a new session always starts with fresh runner state.
       // onClosed re-asks the server (normally: no active session -> pairing).
-      content = <SessionRunner key={view.session.sessionId} session={view.session} onClosed={reload} />;
+      content = (
+        <SessionRunner key={view.session.sessionId} session={view.session} onClosed={reload} onAdminAllowedChange={setAdminAllowed} />
+      );
       break;
     case 'error':
       content = (
@@ -151,18 +160,30 @@ export default function App() {
           <button className="btn btn-primary" onClick={reload}>
             Try again
           </button>
+          <button className="btn btn-outline" onClick={() => setAdminRequest('wifi')}>
+            Wi-Fi Settings (admin)
+          </button>
         </StatusView>
       );
       break;
   }
 
   const signedIn = authSession !== null && view.kind !== 'signed-out' && view.kind !== 'config-error';
+  const adminMenuItems = adminItems(view.kind, signedIn, adminAllowed);
 
   return (
     <div className="app">
       <Backdrop />
       <KioskHeader status={headerStatus(view)}>
-        {signedIn ? <AdminMenu deviceName={deviceName} onSignOut={handleSignOut} /> : null}
+        {adminMenuItems.length > 0 ? (
+          <AdminMenu
+            items={adminMenuItems}
+            deviceName={signedIn ? deviceName : null}
+            onSignOut={handleSignOut}
+            request={adminRequest}
+            onRequestHandled={clearAdminRequest}
+          />
+        ) : null}
       </KioskHeader>
       {content}
     </div>

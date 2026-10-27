@@ -9,7 +9,9 @@
 // confirmed results shown on screen are local: after a reload, earlier
 // exercises are known to be completed but their saved values are not.
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { adminAllowedDuring } from '../admin/visibility';
 
 import { CURRENT_PROGRESS_SOURCE } from '../execution/exerciseProgress';
 import { confirmedResult, type RecordedResult } from '../execution/exerciseResults';
@@ -48,9 +50,12 @@ const SESSION_GONE = new Set(['session_not_active', 'session_not_available']);
 interface Props {
   session: KioskSession;
   onClosed: () => void; // back to the server's view (normally the pairing screen)
+  // Tells the app whether the admin gear may be shown (hidden during the
+  // countdown and the live exercise).
+  onAdminAllowedChange?: (allowed: boolean) => void;
 }
 
-export function SessionRunner({ session, onClosed }: Props) {
+export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props) {
   const [exercises, setExercises] = useState(session.exercises);
   const [phase, setPhase] = useState<Phase>({ kind: 'overview' });
   const [busy, setBusy] = useState(false);
@@ -92,6 +97,11 @@ export function SessionRunner({ session, onClosed }: Props) {
     },
     [],
   );
+
+  useEffect(() => {
+    onAdminAllowedChange?.(gone || adminAllowedDuring(phase.kind));
+    return () => onAdminAllowedChange?.(true);
+  }, [phase.kind, gone, onAdminAllowedChange]);
 
   const startExercise = useCallback(() => setPhase({ kind: 'exercise' }), []);
   const cancelCountdown = useCallback(() => setPhase({ kind: 'prepare' }), []);
