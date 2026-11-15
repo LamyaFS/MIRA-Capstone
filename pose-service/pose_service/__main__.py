@@ -9,14 +9,16 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import threading
 
 from .config import ConfigError, load_config
 from .feed import Predictor
+from .kinect_yolo import KinectYoloSource
 from .mirror import MirrorCheck
 from .model import ModelError, load_model
 from .server import FeedServer, LatestMessage
 from .service import Pipeline
-from .sources import NullSource, SyntheticSource
+from .sources import NullSource, PoseSource, SyntheticSource
 from .window import WindowBuffer
 
 log = logging.getLogger("mira.pose")
@@ -39,20 +41,29 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check":
         return 0
 
-    source = SyntheticSource() if config.source == "synthetic" else NullSource()
-    if config.source == "synthetic":
-        log.warning("SYNTHETIC source: predictions are meaningless (development only)")
+    source = make_source(config)
     latest = LatestMessage()
     buffer = WindowBuffer(config.window_seconds, config.stride_seconds, config.min_frames, config.min_joint_fraction)
     mirror = MirrorCheck(flip_x=config.flip_x, hold_seconds=config.mirror_hold_seconds)
-    pipeline = Pipeline(source, buffer, Predictor(model, config.window_seconds, config.flip_x), latest, mirror)
-    pipeline.start()
+    failure: list[str] = []
+    server: FeedServer | None = None
+
+    def on_error(reason: str) -> None:
+        # Stop serving (exit code 1) so systemd restarts the service; never a silent stale feed.
+        failure.append(reason)
+        if server is not None:
+            threading.Thread(target=server.shutdown, daemon=True).start()
 
     def health() -> dict:
-        return {"ok": True, "modelSha256": model.sha256, "source": source.name,
-                "mirrorCheck": mirror.state, "mirrorReason": mirror.reason}
+        stats = getattr(source, "stats", {})
+        return {"ok": not failure, "modelSha256": model.sha256, "source": source.name,
+                "mirrorCheck": mirror.state, "mirrorReason": mirror.reason,
+                "fps": stats.get("fps"), "inferMs": stats.get("inferMs")}
 
     server = FeedServer(config, latest, health)
+    pipeline = Pipeline(source, buffer, Predictor(model, config.window_seconds, config.flip_x), latest, mirror,
+                        on_error)
+    pipeline.start()
     log.info("prediction feed on %s:%d (source %s)", config.listen_host, config.listen_port, source.name)
     log.warning(mirror.describe())  # the kiosk ignores predictions until this passes
     try:
@@ -60,7 +71,19 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         pipeline.stop()
         server.server_close()
+    if failure:
+        print(f"stopped: {failure[0]}", file=sys.stderr)
+        return 1
     return 0
+
+
+def make_source(config) -> PoseSource:
+    if config.source == "synthetic":
+        log.warning("SYNTHETIC source: predictions are meaningless (development only)")
+        return SyntheticSource()
+    if config.source == "kinect_yolo":
+        return KinectYoloSource(config.camera)
+    return NullSource()
 
 
 if __name__ == "__main__":

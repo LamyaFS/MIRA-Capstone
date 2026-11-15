@@ -5,7 +5,7 @@
 > tested with the live camera** (see Open risks).
 
 ```
-camera frame -> YOLO11-pose (17 keypoints) + depth -> 3D (12 joints)      [pose-service, later: camera adapter]
+Kinect v2 -> YOLO11-pose (17 keypoints) + depth -> 3D (12 joints)        [pose-service: kinect_yolo source]
             -> mirror check (once, at start: raise the RIGHT arm)          [pose-service]
             -> visibility gate (one person, key joints)                    [pose-service]
             -> 4 s rolling window -> ST-GCN activity model -> probabilities [pose-service]
@@ -28,7 +28,8 @@ configured kiosk origin; the `Host` must be the loopback address. Read-only.
 `GET /v1/health`
 
 ```json
-{ "ok": true, "modelSha256": "c74227d2…", "source": "none", "mirrorCheck": "pending", "mirrorReason": null }
+{ "ok": true, "modelSha256": "c74227d2…", "source": "kinect_yolo", "mirrorCheck": "pending", "mirrorReason": null,
+  "fps": 14.2, "inferMs": 38.5 }
 ```
 
 `GET /v1/prediction` — the latest window, or `204 No Content` when there is none yet.
@@ -153,14 +154,17 @@ camera (YOLO + depth instead of Kinect joints).
 
 ## Open risks
 
-1. **Not tested with the live camera.** Windows were evaluated on KIMORE
-   Kinect joints only. YOLO + depth gives surface points, not Kinect joint
-   centres; no camera adapter exists yet.
+1. **Main demo risk: 4 s live windows on YOLO + depth are untested.** The
+   model was tested live on the Jetson dashboard only in Capture mode (one
+   prediction per WHOLE exercise). Windows were evaluated on KIMORE Kinect joints
+   only; YOLO + depth gives surface points, not Kinect joint centres. The camera
+   adapter (`pose_service/kinect_yolo.py`, same logic and settings as the
+   dashboard) is tested without hardware only.
 2. **E1 is weak on short windows** (17 % at 4 s, mostly called E2). Assigning
    E2 while the patient does E1 can trigger a false reminder; E4 is also
    called E5 in 9 % of windows.
 3. No rest/other class: the movement gate and confidence gate reduce, but do
    not remove, false reminders while standing or resting. Gate uncalibrated.
-4. Mirroring: guarded by the mirror check; the expected live setting
-   (`flip_x`) is unverified until the camera adapter is read.
+4. Mirroring: guarded by the mirror check. The dashboard ran with
+   `flip_x = false` (its own left/right check was never recorded as verified).
 5. Probabilities are uncalibrated; 0.95 was chosen on KIMORE, not on MIRA patients.

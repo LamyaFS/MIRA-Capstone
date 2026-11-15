@@ -5,7 +5,9 @@ from __future__ import annotations
 import configparser
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+from .kinect_yolo import CameraSettings
 
 
 class ConfigError(Exception):
@@ -20,7 +22,7 @@ class Config:
     listen_port: int = 8766
     # Kiosk origins allowed to read predictions (production kiosk, Vite dev server).
     allowed_origins: tuple[str, ...] = field(default=("http://127.0.0.1:8080", "http://127.0.0.1:5173"))
-    source: str = "none"  # none | synthetic (camera adapter: later)
+    source: str = "none"  # none | synthetic | kinect_yolo
     # 4 s windows: chosen from the KIMORE window evaluation (docs/activity-monitor.md).
     window_seconds: float = 4.0
     stride_seconds: float = 1.0
@@ -29,6 +31,7 @@ class Config:
     # Set when the mirror check reports "x_direction".
     flip_x: bool = False
     mirror_hold_seconds: float = 1.0
+    camera: CameraSettings = field(default_factory=CameraSettings)  # [camera], kinect_yolo only
 
     def validate(self) -> "Config":
         # Loopback only: refuse to start on any other address.
@@ -43,8 +46,10 @@ class Config:
             raise ConfigError("model_sha256 must be 64 lowercase hex characters")
         if not self.model_path:
             raise ConfigError("model_path is required")
-        if self.source not in ("none", "synthetic"):
-            raise ConfigError("source must be none or synthetic")
+        if self.source not in ("none", "synthetic", "kinect_yolo"):
+            raise ConfigError("source must be none, synthetic or kinect_yolo")
+        if self.source == "kinect_yolo":
+            validate_camera(self.camera)
         if not (1.0 <= self.window_seconds <= 10.0):
             raise ConfigError("window_seconds must be 1-10")
         if not (0.25 <= self.stride_seconds <= self.window_seconds):
@@ -56,6 +61,45 @@ class Config:
         if not (0.3 <= self.mirror_hold_seconds <= 5):
             raise ConfigError("mirror_hold_seconds must be 0.3-5")
         return self
+
+
+def validate_camera(c: CameraSettings) -> None:
+    if not (PurePosixPath(c.yolo_model).is_absolute() or PureWindowsPath(c.yolo_model).is_absolute()):
+        raise ConfigError("[camera] yolo_model must be an absolute path to a local file")
+    if not re.fullmatch(r"[0-9a-f]{64}", c.yolo_sha256):
+        raise ConfigError("[camera] yolo_sha256 must be the file's SHA-256 (64 lowercase hex characters)")
+    if not (160 <= c.imgsz <= 1280 and c.imgsz % 32 == 0):
+        raise ConfigError("[camera] imgsz must be a multiple of 32 in 160-1280")
+    if not re.fullmatch(r"auto|cpu|cuda(:\d)?|\d", c.device):
+        raise ConfigError("[camera] device must be auto, cpu, cuda, cuda:N or N")
+    if not (0.05 <= c.person_conf <= 0.95 and 0.05 <= c.keypoint_conf <= 0.95):
+        raise ConfigError("[camera] person_conf and keypoint_conf must be 0.05-0.95")
+    if not (1 <= c.depth_patch_px <= 15):
+        raise ConfigError("[camera] depth_patch_px must be 1-15")
+    if not (0.3 <= c.depth_min_m < c.depth_max_m <= 8.0):
+        raise ConfigError("[camera] depth range must satisfy 0.3 <= depth_min_m < depth_max_m <= 8")
+    if c.packet_pipeline not in ("auto", "cuda", "opengl", "cpu"):
+        raise ConfigError("[camera] packet_pipeline must be auto, cuda, opengl or cpu")
+
+
+def _camera(parser: configparser.ConfigParser) -> CameraSettings:
+    d = CameraSettings()
+    if not parser.has_section("camera"):
+        return d
+    c = parser["camera"]
+    return CameraSettings(
+        yolo_model=c.get("yolo_model", d.yolo_model).strip(),
+        yolo_sha256=c.get("yolo_sha256", d.yolo_sha256).strip().lower(),
+        imgsz=int(c.get("imgsz", d.imgsz)),
+        device=c.get("device", d.device).strip(),
+        person_conf=float(c.get("person_conf", d.person_conf)),
+        keypoint_conf=float(c.get("keypoint_conf", d.keypoint_conf)),
+        depth_patch_px=int(c.get("depth_patch_px", d.depth_patch_px)),
+        depth_min_m=float(c.get("depth_min_m", d.depth_min_m)),
+        depth_max_m=float(c.get("depth_max_m", d.depth_max_m)),
+        packet_pipeline=c.get("packet_pipeline", d.packet_pipeline).strip(),
+        swap_left_right=c.getboolean("swap_left_right", fallback=d.swap_left_right),
+    )
 
 
 def load_config(path: str) -> Config:
@@ -80,6 +124,7 @@ def load_config(path: str) -> Config:
             min_joint_fraction=float(section.get("min_joint_fraction", d.min_joint_fraction)),
             flip_x=parser.getboolean("service", "flip_x", fallback=d.flip_x) if parser.has_section("service") else d.flip_x,
             mirror_hold_seconds=float(section.get("mirror_hold_seconds", d.mirror_hold_seconds)),
+            camera=_camera(parser),
         ).validate()
     except ValueError as error:
         raise ConfigError(f"invalid value: {error}") from error

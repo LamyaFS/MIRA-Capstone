@@ -9,8 +9,8 @@ from pose_service.sources import PoseFrame, synthetic_frame
 
 def raised(t, arm, mirrored_x=False, persons=1):
     """Standing figure (camera frame, Y down) with one arm straight up.
-    synthetic_frame puts the person's RIGHT side at camera -x, which is the
-    KIMORE-consistent orientation; mirrored_x reverses it."""
+    synthetic_frame puts the person's RIGHT side at camera +x, the KIMORE
+    orientation; mirrored_x reverses it."""
     joints = dict(synthetic_frame(t).joints)
     if arm == "right":
         joints[10] = (joints[6][0], -1.0, 2.0)  # right wrist above head

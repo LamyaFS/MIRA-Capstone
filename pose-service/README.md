@@ -5,9 +5,31 @@ with the KIMORE ST-GCN model, and publishes them on a local, read-only feed
 (`127.0.0.1:8766`) for the kiosk's wrong-exercise reminder. Contract and open
 risks: [`docs/activity-monitor.md`](../docs/activity-monitor.md).
 
-**No camera code yet.** A camera adapter only has to implement `PoseSource`
-(`pose_service/sources.py`). Nothing is stored, and no coordinates, images or
-video leave the service.
+Sources (`source` in `config.ini`): `none`, `synthetic` (development only) and
+`kinect_yolo` (Jetson: Kinect v2 via libfreenect2 + YOLO11-pose + depth,
+`pose_service/kinect_yolo.py`). Images and depth maps exist only in memory for the
+current frame; nothing is stored, and no coordinates, images or video leave the
+service.
+
+### Kinect v2 + YOLO (`source = kinect_yolo`, Jetson)
+
+Same logic and defaults as the Kinect Model Test Lab dashboard the model was
+tested with: colour registered onto the 512x424 depth image, YOLO pose (person
+confidence 0.4, keypoint 0.3, image size 512), keypoint depth = median of valid
+depths in a 5x5 patch (0.5-4.5 m), back-projected with the IR intrinsics
+(metres, Y down), largest person first and then the one nearest the previous.
+No smoothing: gaps are filled over time in each window.
+
+- The YOLO weights must be a local file with a pinned SHA-256 (`[camera]
+  yolo_model`, `yolo_sha256`); the service refuses to start otherwise and never
+  downloads a model. Ultralytics settings sync is turned off.
+- Only one program can open the Kinect: close the dashboard and Protonect first.
+- If the camera fails or disconnects, the service exits with code 1 (for a
+  systemd restart) instead of serving a stale feed.
+- `/v1/health` reports `fps` and `inferMs` (YOLO time per frame); the log prints
+  them every 10 s.
+- torch and numpy come from the Jetson's JetPack environment
+  (`requirements-jetson.txt`; versions still TODO).
 
 ## Setup (Windows laptop, CPU only)
 
