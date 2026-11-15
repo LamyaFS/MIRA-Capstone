@@ -1,5 +1,6 @@
-// Patient Home: greeting, exercise plan, progress summary, recent sessions.
-// All data is the signed-in patient's own (RLS). No fabricated content.
+// Patient Home: greeting, MIRA robot status, exercise plan, progress summary,
+// recent sessions. All data is the signed-in patient's own (RLS / caller-scoped
+// RPCs). No fabricated content.
 
 import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
@@ -7,6 +8,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScreenContainer } from '@/components/ScreenContainer';
+import { RobotLinkCard } from '@/components/patient/RobotLinkCard';
 import { SessionCard } from '@/components/patient/SessionCard';
 import { Avatar } from '@/components/ui/Avatar';
 import { Card } from '@/components/ui/Card';
@@ -16,6 +18,7 @@ import { SectionHeader } from '@/components/ui/SectionHeader';
 import { StatRow, StatTile } from '@/components/ui/StatTile';
 import { usePatientAssignments, usePatientProfile, usePatientProgress } from '@/hooks/patient';
 import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
+import { useRobotLink } from '@/hooks/useRobotLink';
 import { firstName, formatScore, formatSetsReps, greetingForTime } from '@/lib/format';
 import { spacing, typography } from '@/theme';
 
@@ -23,13 +26,16 @@ export default function PatientHomeScreen() {
   const profile = usePatientProfile();
   const assignments = usePatientAssignments();
   const progress = usePatientProgress();
-  useRefreshOnFocus(profile.refresh, assignments.refresh, progress.refresh);
+  const robot = useRobotLink();
+  // Also refreshes the robot status after returning from the QR scanner.
+  useRefreshOnFocus(profile.refresh, assignments.refresh, progress.refresh, robot.refresh);
 
-  const refreshing = profile.refreshing || assignments.refreshing || progress.refreshing;
+  const refreshing = profile.refreshing || assignments.refreshing || progress.refreshing || robot.refreshing;
   const onRefresh = () => {
     void profile.refresh();
     void assignments.refresh();
     void progress.refresh();
+    void robot.refresh();
   };
 
   return (
@@ -47,6 +53,8 @@ export default function PatientHomeScreen() {
           </View>
         )}
       </ResourceState>
+
+      <RobotLinkCard link={robot} />
 
       <SectionHeader
         title="Your Exercise Plan"

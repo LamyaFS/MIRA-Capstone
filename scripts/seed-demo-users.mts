@@ -49,9 +49,9 @@ const PATIENT = {
 const KIOSK = {
   email: 'mira.kiosk.demo@example.com',
   passwordEnv: 'MIRA_DEMO_KIOSK_PASSWORD',
-  fullName: 'MIRA Demo Kiosk',
+  fullName: 'MIRA',
   deviceCode: 'MIRA-DEMO-01',
-  deviceName: 'MIRA Demo Kiosk',
+  deviceName: 'MIRA',
 } as const;
 
 function kioskRequested(): boolean {

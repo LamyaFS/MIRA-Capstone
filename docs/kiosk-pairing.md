@@ -80,7 +80,7 @@ cp kiosk/.env.example kiosk/.env        # VITE_SUPABASE_URL + VITE_SUPABASE_PUBL
 cd kiosk && npm run dev                  # open in a landscape browser window
 ```
 
-Demo kiosk account: `mira.kiosk.demo@example.com`, device `MIRA-DEMO-01` "MIRA Demo Kiosk" (password from `scripts/seed.env`, never in Git).
+Demo kiosk account: `mira.kiosk.demo@example.com`, device `MIRA-DEMO-01` named "MIRA" (password from `scripts/seed.env`, never in Git).
 
 ## 8. Live test plan
 

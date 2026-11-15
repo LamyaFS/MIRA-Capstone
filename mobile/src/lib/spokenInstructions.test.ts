@@ -142,7 +142,7 @@ test('no autoplay on screen open; Start Session silences guidance first', () => 
   const screen = code('app/patient/exercise/[assignmentId].tsx');
   assert.doesNotMatch(screen, /speech\.(listen|repeat)\(\)/, 'the screen never calls listen/repeat itself');
   assert.match(screen, /onListen=\{speech\.listen\}/);
-  assert.match(screen, /speech\.stop\(\);[^}]*void session\.start\(\)/);
+  assert.match(screen, /speech\.stop\(\);[^}]*void session\.start\([^)]*\)/);
 });
 
 test('isolation: speech never touches sessions, prescriptions, pairing or video', () => {

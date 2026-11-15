@@ -8,7 +8,7 @@ No scores or AI feedback exist in this phase.
 | --- | --- | --- |
 | Ahmed Demo | `mira.patient.demo@example.com` | Patient phone (Expo Go) |
 | Dr. Sara Demo | `mira.therapist.demo@example.com` | Therapist phone |
-| MIRA Demo Kiosk | `mira.kiosk.demo@example.com` (device `MIRA-DEMO-01`) | Kiosk browser |
+| MIRA (demo robot) | `mira.kiosk.demo@example.com` (device `MIRA-DEMO-01`) | Kiosk browser |
 
 ## Prerequisites — exact commands (run from `C:\Projects\MIRA`)
 
@@ -65,7 +65,7 @@ phone; an *active* one can now be ended from the kiosk with **End Session**).
 | 3 | Exercises → **Start Session**. | "Your session is ready", status *Not started*. |
 | 4 | **Connect to MIRA**. | A 6-digit code with a 5:00 countdown. Keep this screen open. |
 | 5 | Open the kiosk app. | MIRA logo, "Ready for your rehabilitation session", keypad. |
-| 6 | Sign in as MIRA Demo Kiosk if asked. | Pairing screen. |
+| 6 | Sign in as the demo robot (`mira.kiosk.demo@example.com`) if asked. | Pairing screen. |
 | 7 | Enter the code → **Connect**. | Phone switches to "Connected to MIRA". |
 | 8 | Kiosk overview. | "Welcome, Ahmed Demo" and each exercise (code, name, image, sets × repetitions). |
 | 9 | **Begin Session**. | Exercise 1 preparation: image, description, instructions, therapist instructions if any. |

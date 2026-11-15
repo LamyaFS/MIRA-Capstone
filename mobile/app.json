@@ -40,7 +40,14 @@
           }
         }
       ],
-      "expo-video"
+      "expo-video",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "MIRA uses the camera only to scan the QR code on your MIRA robot. Nothing is recorded or saved.",
+          "recordAudioAndroid": false
+        }
+      ]
     ],
     "scheme": "mira"
   }

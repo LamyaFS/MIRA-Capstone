@@ -52,3 +52,9 @@ export function cancelSession(request: CancelSessionRequest): Promise<ActionResu
 export function startSession(): Promise<ActionResult<StartSessionResponse>> {
   return invokeEdgeFunction('start-session', {}, parseStartSession);
 }
+
+// Starts today's session directly on the patient's linked MIRA robot (status
+// active), or returns it if already running. No code or QR per session.
+export function startLinkedSession(): Promise<ActionResult<StartSessionResponse>> {
+  return invokeEdgeFunction('start-session', { mode: 'linked' }, parseStartSession);
+}

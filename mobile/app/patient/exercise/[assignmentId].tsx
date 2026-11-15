@@ -1,6 +1,7 @@
 // Exercise detail for one ACTIVE assignment. Read-only prescription.
-// "Start Session" calls the trusted start-session backend (never a direct
-// insert); the session includes ALL active exercises in the plan.
+// "Start Session" (or "Start on MIRA" with a linked robot) calls the trusted
+// start-session backend (never a direct insert); the session includes ALL
+// active exercises in the plan.
 
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
@@ -17,8 +18,9 @@ import { ResourceState } from '@/components/ui/ResourceState';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { StatRow, StatTile } from '@/components/ui/StatTile';
 import { usePatientAssignment } from '@/hooks/patient';
-import { useStartSession } from '@/hooks/useStartSession';
 import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
+import { useRobotLink } from '@/hooks/useRobotLink';
+import { useStartSession } from '@/hooks/useStartSession';
 import { useSpokenGuidance } from '@/hooks/useSpokenGuidance';
 import { buildSpokenSegments } from '@/lib/spokenInstructions';
 import { spacing, typography } from '@/theme';
@@ -27,7 +29,9 @@ export default function ExerciseDetailScreen() {
   const { assignmentId } = useLocalSearchParams<{ assignmentId: string }>();
   const assignment = usePatientAssignment(assignmentId);
   const session = useStartSession();
-  useRefreshOnFocus(assignment.refresh);
+  const robot = useRobotLink();
+  const linked = robot.data?.linked === true;
+  useRefreshOnFocus(assignment.refresh, robot.refresh);
 
   // Spoken guidance from existing data only (name, prescribed dose, stored
   // instructions). Off until the patient taps Listen; independent of the video.
@@ -99,10 +103,10 @@ export default function ExerciseDetailScreen() {
               <Text style={typography.caption}>A session includes all exercises in your current plan.</Text>
               {session.error ? <Text style={errorTextStyle}>{session.error}</Text> : null}
               <PrimaryButton
-                label="Start Session"
+                label={linked ? 'Start on MIRA' : 'Start Session'}
                 onPress={() => {
                   speech.stop(); // leaving for the session screen: silence guidance first
-                  void session.start();
+                  void session.start(linked);
                 }}
                 loading={session.starting}
               />
