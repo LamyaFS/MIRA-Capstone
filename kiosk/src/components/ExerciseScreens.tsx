@@ -14,6 +14,7 @@ import {
 import { completionValues, prescribedTotalRepetitions } from '../execution/exerciseResults';
 import { dose, exerciseTitle } from '../lib/format';
 import { instructionSteps } from '../lib/videoMedia';
+import { useActivityMonitor } from '../monitoring/useActivityMonitor';
 import type { KioskSessionExercise } from '../types';
 import { buildSpokenSegments } from '../speech/spokenGuidance';
 import { useSpokenGuidance } from '../speech/useSpokenGuidance';
@@ -21,6 +22,8 @@ import { DoseTiles } from './DoseTiles';
 import { ExerciseImage } from './ExerciseImage';
 import { ExerciseVideo } from './ExerciseVideo';
 import { Icon } from './Icon';
+import { MonitorDevPanel } from './MonitorDevPanel';
+import { MonitorNotice } from './MonitorNotice';
 import { MovementQualityCard, SourceTag, Tally } from './ProgressParts';
 import { SpokenGuidance } from './SpokenGuidance';
 
@@ -208,9 +211,16 @@ export function ExecuteScreen({ exercise, index, total, busy, error, onComplete,
   );
   const done = allSetsDone(progress);
   const displaySet = Math.min(progress.currentSet, progress.prescribedSets);
+  // Wrong-exercise reminder (off unless VITE_MIRA_MONITOR_ENABLED=true). Display
+  // only: it never changes counts, results or the session.
+  const monitor = useActivityMonitor(exercise);
 
   return (
     <main className="screen exec">
+      <MonitorNotice text={monitor.notice} />
+      {import.meta.env.DEV && monitor.simulation ? (
+        <MonitorDevPanel simulation={monitor.simulation} status={monitor.status} />
+      ) : null}
       <header className="exec-head">
         <p className="exercise-count">
           Exercise {index} of {total}
