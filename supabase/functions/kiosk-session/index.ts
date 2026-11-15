@@ -5,6 +5,9 @@
 // Input (JSON), nothing else accepted:
 //   { action, session_id, sequence_number?, sets_completed?, repetitions_completed? }
 //   action: start_exercise | complete_exercise | skip_exercise | complete_session | end_session
+//   or { action: "start_linked_session" } alone: start (or return) today's session
+//   on this robot for its linked patient (public.start_linked_session). Robot
+//   (kiosk) accounts only; patients use start-session { mode: "linked" }.
 // The device is ALWAYS derived from the verified caller (a kiosk account). The
 // session must be bound to that device; exercises are addressed by their
 // sequence number within it. No scores, feedback, device, patient or therapist
@@ -26,7 +29,7 @@ import {
 } from "../_shared/http.ts";
 import { parseRpcResult } from "../_shared/rpc.ts";
 import { createAdminClient, getBearerToken, getCallerUser } from "../_shared/supabase.ts";
-import { validateKioskRequest } from "./validate.ts";
+import { START_LINKED_SESSION, validateKioskRequest } from "./validate.ts";
 
 const ALLOWED_KEYS = [
   "action",
@@ -50,6 +53,13 @@ const CODE_RESPONSES: Record<string, { status: number; message: string }> = {
   out_of_order: { status: 409, message: "Please continue with the current exercise." },
   invalid_transition: { status: 409, message: "This exercise can no longer be changed." },
   exercises_remaining: { status: 409, message: "Some exercises are not finished yet." },
+  // start_linked_session
+  not_allowed: { status: 403, message: "This account cannot run MIRA sessions." },
+  not_linked: { status: 409, message: "This MIRA is not linked to a patient." },
+  already_completed_today: { status: 409, message: "Today's session is already completed." },
+  robot_busy: { status: 409, message: "This MIRA already has another session." },
+  session_on_other_robot: { status: 409, message: "The session is running on another MIRA." },
+  no_assignments: { status: 409, message: "No exercises are currently assigned." },
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -72,16 +82,34 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const mapped = CODE_RESPONSES[validation.code];
       return jsonResponse(mapped.status, { error: mapped.message, code: validation.code, correlation_id: correlationId });
     }
-    const { action, sessionId, sequenceNumber, setsCompleted, repetitionsCompleted } = validation.request;
+    const request = validation.request;
+    const action = request.action;
 
-    const { data, error } = await admin.rpc("kiosk_update_session", {
-      p_caller_profile_id: caller.id,
-      p_action: action,
-      p_session_id: sessionId,
-      p_sequence_number: sequenceNumber,
-      p_sets_completed: setsCompleted,
-      p_repetitions_completed: repetitionsCompleted,
-    });
+    // start_linked_session accepts patient callers in SQL; on this endpoint only
+    // the robot may use it (patients use start-session { mode: "linked" }).
+    if (request.action === START_LINKED_SESSION) {
+      const { data: profile, error: roleError } = await admin
+        .from("profiles").select("role").eq("id", caller.id).maybeSingle();
+      if (roleError) {
+        logEvent("error", correlationId, "kiosk_session_role", { code: roleError.code ?? null });
+        return errorResponse(500, GENERIC_ERROR, correlationId);
+      }
+      if (profile?.role !== "kiosk") {
+        const mapped = CODE_RESPONSES.not_kiosk;
+        return jsonResponse(mapped.status, { error: mapped.message, code: "not_kiosk", correlation_id: correlationId });
+      }
+    }
+
+    const { data, error } = request.action === START_LINKED_SESSION
+      ? await admin.rpc("start_linked_session", { p_caller_profile_id: caller.id })
+      : await admin.rpc("kiosk_update_session", {
+        p_caller_profile_id: caller.id,
+        p_action: request.action,
+        p_session_id: request.sessionId,
+        p_sequence_number: request.sequenceNumber,
+        p_sets_completed: request.setsCompleted,
+        p_repetitions_completed: request.repetitionsCompleted,
+      });
     if (error) {
       logEvent("error", correlationId, "kiosk_session", { action, code: error.code ?? null });
       return errorResponse(500, GENERIC_ERROR, correlationId);

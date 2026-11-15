@@ -23,8 +23,13 @@ export interface KioskRequest {
   repetitionsCompleted: number | null;
 }
 
+// Starts (or returns) today's session on this robot for its linked patient
+// (public.start_linked_session). Takes no other fields: the robot is the caller.
+export const START_LINKED_SESSION = "start_linked_session";
+
 export type ValidationResult =
   | { ok: true; request: KioskRequest }
+  | { ok: true; request: { action: typeof START_LINKED_SESSION } }
   | { ok: false; code: "invalid_request" | "invalid_progress" };
 
 function optionalCount(value: unknown): number | null | undefined {
@@ -35,6 +40,11 @@ function optionalCount(value: unknown): number | null | undefined {
 
 export function validateKioskRequest(body: Record<string, unknown>): ValidationResult {
   const action = typeof body.action === "string" ? body.action : "";
+  if (action === START_LINKED_SESSION) {
+    return Object.keys(body).length === 1
+      ? { ok: true, request: { action: START_LINKED_SESSION } }
+      : { ok: false, code: "invalid_request" };
+  }
   if (!(ACTIONS as readonly string[]).includes(action)) return { ok: false, code: "invalid_request" };
   if (typeof body.session_id !== "string" || !UUID_PATTERN.test(body.session_id)) {
     return { ok: false, code: "invalid_request" };

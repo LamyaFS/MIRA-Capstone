@@ -78,3 +78,10 @@ test("validated request carries only typed values", () => {
     request: { action: "complete_exercise", sessionId: SESSION, sequenceNumber: 3, setsCompleted: 2, repetitionsCompleted: 10 },
   });
 });
+
+test("start_linked_session takes no other fields (the robot is the caller)", () => {
+  assert.deepEqual(validateKioskRequest({ action: "start_linked_session" }),
+    { ok: true, request: { action: "start_linked_session" } });
+  assert.equal(code({ action: "start_linked_session", session_id: SESSION }), "invalid_request");
+  assert.equal(code({ action: "start_linked_session", sequence_number: 1 }), "invalid_request");
+});

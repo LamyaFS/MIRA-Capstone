@@ -44,7 +44,17 @@ function pairingKey(): Promise<CryptoKey> {
   return cachedKey;
 }
 
-export async function hashPairingCode(code: string): Promise<string> {
-  const signature = await crypto.subtle.sign("HMAC", await pairingKey(), new TextEncoder().encode(code));
+async function hmacHex(message: string): Promise<string> {
+  const signature = await crypto.subtle.sign("HMAC", await pairingKey(), new TextEncoder().encode(message));
   return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function hashPairingCode(code: string): Promise<string> {
+  return hmacHex(code);
+}
+
+// Robot QR link tokens share the key but use their own prefix, so a token hash
+// can never equal a pairing-code hash.
+export function hashRobotLinkToken(token: string): Promise<string> {
+  return hmacHex(`kiosk-qr:${token}`);
 }
