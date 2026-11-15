@@ -909,4 +909,14 @@ button.plan-item:active:not(:disabled) { background: var(--sky-soft); }
   font-size: 1.2rem; color: #4a3200;
 }
 .monitor-dev-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+/* TESTING ONLY (VITE_MIRA_MONITOR_DEBUG): live model output, readable from a few metres. */
+.monitor-debug {
+  position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 46; display: flex; flex-direction: column; gap: 0.3rem;
+  max-width: min(46rem, calc(100vw - 2.4rem)); padding: 1rem 1.4rem; border-radius: 1rem;
+  background: rgba(10, 20, 40, 0.88); color: #f2f5fa; border: 2px dashed #f5b94a;
+  font: 1.3rem/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; pointer-events: none;
+}
+.monitor-debug strong { color: #f5b94a; }
+.monitor-debug-big { font-size: 2rem; font-weight: 700; }
+.monitor-debug-probs { white-space: pre-wrap; }
 .monitor-dev-on { background: #b26a00; color: #fff; border-color: #b26a00; }

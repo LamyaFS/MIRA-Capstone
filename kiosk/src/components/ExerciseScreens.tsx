@@ -22,6 +22,7 @@ import { DoseTiles } from './DoseTiles';
 import { ExerciseImage } from './ExerciseImage';
 import { ExerciseVideo } from './ExerciseVideo';
 import { Icon } from './Icon';
+import { MonitorDebugOverlay } from './MonitorDebugOverlay';
 import { MonitorDevPanel } from './MonitorDevPanel';
 import { MonitorNotice } from './MonitorNotice';
 import { MovementQualityCard, SourceTag, Tally } from './ProgressParts';
@@ -220,6 +221,9 @@ export function ExecuteScreen({ exercise, index, total, busy, error, onComplete,
       <MonitorNotice text={monitor.notice} />
       {import.meta.env.DEV && monitor.simulation ? (
         <MonitorDevPanel simulation={monitor.simulation} status={monitor.status} />
+      ) : null}
+      {import.meta.env.VITE_MIRA_MONITOR_DEBUG === 'true' && monitor.debug ? (
+        <MonitorDebugOverlay debug={monitor.debug} />
       ) : null}
       <header className="exec-head">
         <p className="exercise-count">

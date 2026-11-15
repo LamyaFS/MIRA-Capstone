@@ -9,6 +9,7 @@ export const DEFAULT_FEED_URL = 'http://127.0.0.1:8766';
 export interface MonitorConfig {
   enabled: boolean;
   simulated: boolean; // development builds only
+  debug: boolean; // TESTING ONLY: on-screen overlay with the live predictions (any build)
   feedUrl: string;
   minConfidence: number;
   mismatchMs: number;
@@ -24,6 +25,7 @@ export interface MonitorEnv {
   production: boolean;
   enabled?: string;
   simulated?: string;
+  debug?: string;
   url?: string;
   minConfidence?: string;
   mismatchSeconds?: string;
@@ -46,6 +48,7 @@ export function readMonitorConfig(env: MonitorEnv): MonitorConfig {
   return {
     enabled: env.enabled === 'true',
     simulated: !env.production && env.simulated === 'true',
+    debug: env.debug === 'true',
     feedUrl: env.url && isLoopbackUrl(env.url) ? env.url.replace(/\/+$/, '') : DEFAULT_FEED_URL,
     // 0.95: from the KIMORE window evaluation (fewest false reminders).
     minConfidence: num(env.minConfidence, 0.95, 0.2, 1),

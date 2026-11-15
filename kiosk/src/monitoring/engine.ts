@@ -51,6 +51,18 @@ export function topLabel(probs: number[]): { code: string; confidence: number } 
   return { code: EXERCISE_CODES[best] ?? 'E1', confidence: probs[best] ?? 0 };
 }
 
+export type UncertainReason = 'no_person' | 'two_people' | 'joints_missing' | 'not_moving' | 'low_confidence';
+
+// Why a window does not count (the first failing gate), or null when it counts.
+export function whyUncertain(p: Prediction, config: MonitorConfig): UncertainReason | null {
+  if (p.persons > 1) return 'two_people';
+  if (p.persons < 1) return 'no_person';
+  if (!p.visible || p.probs === null || p.minJointFraction < config.minJointFraction) return 'joints_missing';
+  if (p.motion < config.minMotion) return 'not_moving';
+  if (topLabel(p.probs).confidence < config.minConfidence) return 'low_confidence';
+  return null;
+}
+
 // Does this window count? (visible, one person, joints seen, moving, confident)
 export function isReliable(p: Prediction, config: MonitorConfig): boolean {
   return (

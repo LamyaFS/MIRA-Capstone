@@ -115,6 +115,7 @@ walking into position.
 | `VITE_MIRA_MONITOR_ENABLED` | `false` | Feature flag. Off: no polling, no notice, no speech. |
 | `VITE_MIRA_MONITOR_URL` | `http://127.0.0.1:8766` | Feed address; loopback only. |
 | `VITE_MIRA_MONITOR_SIMULATED` | `false` | Development builds only: simulated feed and scenario panel. |
+| `VITE_MIRA_MONITOR_DEBUG` | `false` | **Testing only** (works in production builds, so never for patients): overlay on the live exercise screen with the model's label, confidence, motion, visibility and why a window does not count. |
 | `VITE_MIRA_MONITOR_MIN_CONFIDENCE` | `0.95` | Top probability needed for a window to count. |
 | `VITE_MIRA_MONITOR_MISMATCH_SECONDS` | `5` | Consecutive mismatch time before a reminder. |
 | `VITE_MIRA_MONITOR_MIN_MISMATCH_WINDOWS` | `3` | And at least this many mismatching windows. |

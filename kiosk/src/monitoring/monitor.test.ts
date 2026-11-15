@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_FEED_URL, readMonitorConfig, type MonitorConfig } from './config.ts';
-import { INITIAL_STATE, isReliable, reminderText, step, topLabel, type MonitorState } from './engine.ts';
+import { INITIAL_STATE, isReliable, reminderText, step, topLabel, whyUncertain, type MonitorState } from './engine.ts';
 import { createHttpFeed } from './feed.ts';
 import { SimulatedFeed, type Scenario } from './simulatedFeed.ts';
 import { parsePrediction, type Prediction } from './types.ts';
@@ -47,6 +47,10 @@ test('config: OFF by default; simulation never in production; loopback only', ()
   assert.equal(readMonitorConfig({ production: false, enabled: 'TRUE' }).enabled, false, 'exactly "true"');
   assert.equal(readMonitorConfig({ production: true, enabled: 'true', simulated: 'true' }).simulated, false);
   assert.equal(readMonitorConfig({ production: false, simulated: 'true' }).simulated, true);
+  // Debug overlay: off by default, exactly "true", and allowed in production (test kit builds).
+  assert.equal(readMonitorConfig({ production: true }).debug, false);
+  assert.equal(readMonitorConfig({ production: true, debug: 'TRUE' }).debug, false);
+  assert.equal(readMonitorConfig({ production: true, debug: 'true' }).debug, true);
   assert.equal(readMonitorConfig({ production: true, url: 'http://192.168.1.5:8766' }).feedUrl, DEFAULT_FEED_URL);
   assert.equal(readMonitorConfig({ production: true, url: 'http://127.0.0.1:9000/' }).feedUrl, 'http://127.0.0.1:9000');
 });
@@ -148,6 +152,26 @@ test('mirror check: nothing is acted on until the pose service reports "passed"'
   // Once it passes, monitoring starts from a fresh streak.
   const pending = Array.from({ length: 10 }, (_, i) => window(i + 1, 'E3', 0.99, { mirrorCheck: 'pending' }));
   assert.deepEqual(run([...pending, ...mismatching(8, 11)]).reminders, [15000]);
+});
+
+test('debug reasons agree with the gate and name the first failing check', () => {
+  const cases: [Partial<Prediction>, string | null][] = [
+    [{}, null],
+    [{ persons: 0, visible: false, probs: null }, 'no_person'],
+    [{ persons: 2, visible: false }, 'two_people'],
+    [{ minJointFraction: 0.5 }, 'joints_missing'],
+    [{ visible: false, probs: null }, 'joints_missing'],
+    [{ motion: 0.05 }, 'not_moving'],
+    [{ motion: 0.05, minJointFraction: 0.5 }, 'joints_missing'],
+  ];
+  for (const [extra, reason] of cases) {
+    const p = window(1, 'E3', 0.99, extra);
+    assert.equal(whyUncertain(p, CONFIG), reason, JSON.stringify(extra));
+    assert.equal(isReliable(p, CONFIG), reason === null);
+  }
+  const low = window(1, 'E3', 0.9);
+  assert.equal(whyUncertain(low, CONFIG), 'low_confidence');
+  assert.equal(isReliable(low, CONFIG), false);
 });
 
 test('cooldown: at most one reminder per ~20 s, then again if it continues', () => {
@@ -259,10 +283,14 @@ test('wiring: live exercise screen only; flag off means nothing runs', () => {
   assert.match(screens, /useActivityMonitor\(exercise\)/);
   assert.match(screens, /<MonitorNotice text=\{monitor\.notice\} \/>/);
   assert.match(screens, /import\.meta\.env\.DEV && monitor\.simulation \?/);
+  // The debug overlay is behind a build-time flag check (left out of builds without it).
+  assert.match(screens, /import\.meta\.env\.VITE_MIRA_MONITOR_DEBUG === 'true' && monitor\.debug \?/);
+  assert.equal(screens.match(/<MonitorDebugOverlay /g)?.length, 1);
   const hook = source('useActivityMonitor.ts');
   assert.match(hook, /if \(!config\.enabled \|\| !feed\) return;/, 'no polling when disabled');
   assert.match(hook, /config\.enabled && !useSimulation \? createHttpFeed/, 'no feed when disabled');
-  assert.match(hook, /if \(!config\.enabled\) return \{ status: 'off', notice: null, simulation: null \};/);
+  assert.match(hook, /if \(!config\.enabled\) return \{ status: 'off', notice: null, simulation: null, debug: null \};/);
+  assert.match(hook, /const debug: MonitorDebug \| null = config\.debug/);
   assert.match(hook, /import\.meta\.env\.DEV && config\.enabled && config\.simulated/);
   assert.match(hook, /void import\('\.\/simulatedFeed'\)/, 'simulation loaded lazily (development only)');
   assert.match(hook, /speech\.stop\(\);/, 'leaving the screen silences speech');
@@ -270,7 +298,7 @@ test('wiring: live exercise screen only; flag off means nothing runs', () => {
 
 test('the monitor never touches counts, results, the session or Supabase', () => {
   for (const file of ['engine.ts', 'feed.ts', 'config.ts', 'types.ts', 'useActivityMonitor.ts', 'simulatedFeed.ts',
-    '../components/MonitorNotice.tsx', '../components/MonitorDevPanel.tsx']) {
+    '../components/MonitorNotice.tsx', '../components/MonitorDevPanel.tsx', '../components/MonitorDebugOverlay.tsx']) {
     assert.doesNotMatch(source(file), /supabase|services\/kiosk|updateSession|progressReducer|dispatch\(|onComplete|onSkip|localStorage|sessionStorage|console\./, file);
   }
 });
