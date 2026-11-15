@@ -11,6 +11,7 @@ import type { SimulationControls } from '../monitoring/useActivityMonitor';
 const STATUS_TEXT: Record<MonitorStatus | 'off', string> = {
   off: 'off',
   waiting: 'waiting for the pose service',
+  setup: 'mirror check not passed (no reminders)',
   uncertain: 'uncertain (no reminders)',
   matching: 'correct exercise',
   mismatch: 'different exercise',

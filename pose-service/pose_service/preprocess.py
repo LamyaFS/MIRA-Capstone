@@ -24,16 +24,22 @@ class PreprocessError(Exception):
     """The window cannot be turned into a model input (e.g. a joint never seen)."""
 
 
-def frames_to_sequence(frames: Sequence[Mapping[int, Joint]]) -> np.ndarray:
-    """Per-frame {yolo_index: (x, y, z)} -> T x 12 x 3 in KEEP order, Y flipped to "Y up".
+def to_model_frame(point: Joint, flip_x: bool = False) -> tuple[float, float, float]:
+    """Camera point -> the model's frame: Y flipped to "Y up" (as the notebook does);
+    X optionally flipped when the mirror check shows it points the wrong way."""
+    x, y, z = point
+    return (-x if flip_x else x, -y, z)
+
+
+def frames_to_sequence(frames: Sequence[Mapping[int, Joint]], flip_x: bool = False) -> np.ndarray:
+    """Per-frame {yolo_index: (x, y, z)} -> T x 12 x 3 in KEEP order, in the model's frame.
     Missing joints are NaN here and filled by fill_gaps()."""
     seq = np.full((len(frames), NUM_JOINTS, 3), np.nan, dtype=np.float32)
     for t, joints in enumerate(frames):
         for j, yolo_index in enumerate(YOLO_KEEP):
             point = joints.get(yolo_index)
             if point is not None:
-                x, y, z = point
-                seq[t, j] = (x, -y, z)  # flip Y to match Kinect (Y up)
+                seq[t, j] = to_model_frame(point, flip_x)
     return seq
 
 
@@ -95,9 +101,9 @@ def to_model_input(sequence: np.ndarray, order: str = "train") -> torch.Tensor:
     return torch.tensor(np.transpose(seq, (2, 0, 1)), dtype=torch.float32).unsqueeze(0)
 
 
-def preprocess_window(frames: Sequence[Mapping[int, Joint]]) -> torch.Tensor:
+def preprocess_window(frames: Sequence[Mapping[int, Joint]], flip_x: bool = False) -> torch.Tensor:
     """Live frames -> model input (training order)."""
-    return to_model_input(fill_gaps(frames_to_sequence(frames)), order="train")
+    return to_model_input(fill_gaps(frames_to_sequence(frames, flip_x)), order="train")
 
 
 def motion_level(sequence: np.ndarray, seconds: float) -> float:

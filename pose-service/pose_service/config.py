@@ -21,10 +21,14 @@ class Config:
     # Kiosk origins allowed to read predictions (production kiosk, Vite dev server).
     allowed_origins: tuple[str, ...] = field(default=("http://127.0.0.1:8080", "http://127.0.0.1:5173"))
     source: str = "none"  # none | synthetic (camera adapter: later)
-    window_seconds: float = 3.0
+    # 4 s windows: chosen from the KIMORE window evaluation (docs/activity-monitor.md).
+    window_seconds: float = 4.0
     stride_seconds: float = 1.0
     min_frames: int = 10
     min_joint_fraction: float = 0.8
+    # Set when the mirror check reports "x_direction".
+    flip_x: bool = False
+    mirror_hold_seconds: float = 1.0
 
     def validate(self) -> "Config":
         # Loopback only: refuse to start on any other address.
@@ -49,6 +53,8 @@ class Config:
             raise ConfigError("min_frames must be 2-1000")
         if not (0 < self.min_joint_fraction <= 1):
             raise ConfigError("min_joint_fraction must be in (0, 1]")
+        if not (0.3 <= self.mirror_hold_seconds <= 5):
+            raise ConfigError("mirror_hold_seconds must be 0.3-5")
         return self
 
 
@@ -72,6 +78,8 @@ def load_config(path: str) -> Config:
             stride_seconds=float(section.get("stride_seconds", d.stride_seconds)),
             min_frames=int(section.get("min_frames", d.min_frames)),
             min_joint_fraction=float(section.get("min_joint_fraction", d.min_joint_fraction)),
+            flip_x=parser.getboolean("service", "flip_x", fallback=d.flip_x) if parser.has_section("service") else d.flip_x,
+            mirror_hold_seconds=float(section.get("mirror_hold_seconds", d.mirror_hold_seconds)),
         ).validate()
     except ValueError as error:
         raise ConfigError(f"invalid value: {error}") from error

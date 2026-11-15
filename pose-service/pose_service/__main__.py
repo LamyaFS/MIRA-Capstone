@@ -12,6 +12,7 @@ import sys
 
 from .config import ConfigError, load_config
 from .feed import Predictor
+from .mirror import MirrorCheck
 from .model import ModelError, load_model
 from .server import FeedServer, LatestMessage
 from .service import Pipeline
@@ -43,10 +44,17 @@ def main(argv: list[str] | None = None) -> int:
         log.warning("SYNTHETIC source: predictions are meaningless (development only)")
     latest = LatestMessage()
     buffer = WindowBuffer(config.window_seconds, config.stride_seconds, config.min_frames, config.min_joint_fraction)
-    pipeline = Pipeline(source, buffer, Predictor(model, config.window_seconds), latest)
+    mirror = MirrorCheck(flip_x=config.flip_x, hold_seconds=config.mirror_hold_seconds)
+    pipeline = Pipeline(source, buffer, Predictor(model, config.window_seconds, config.flip_x), latest, mirror)
     pipeline.start()
-    server = FeedServer(config, latest, {"ok": True, "modelSha256": model.sha256, "source": source.name})
+
+    def health() -> dict:
+        return {"ok": True, "modelSha256": model.sha256, "source": source.name,
+                "mirrorCheck": mirror.state, "mirrorReason": mirror.reason}
+
+    server = FeedServer(config, latest, health)
     log.info("prediction feed on %s:%d (source %s)", config.listen_host, config.listen_port, source.name)
+    log.warning(mirror.describe())  # the kiosk ignores predictions until this passes
     try:
         server.serve_forever()
     finally:

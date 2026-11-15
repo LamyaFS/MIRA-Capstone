@@ -1,8 +1,11 @@
 // Wrong-exercise monitoring engine (pure: unit-tested in monitor.test.ts).
 //
+// Nothing is ever acted on until the pose service's mirror check has passed
+// ("setup"): a mirrored camera makes the model call every exercise E2.
 // A window COUNTS only when the patient is clearly visible (one person, every
-// joint seen often enough) and the model is confident enough. Otherwise it is
-// "uncertain": the mismatch streak resets and nothing is said.
+// joint seen often enough), is actually moving (not standing / resting) and
+// the model is confident enough. Otherwise it is "uncertain": the mismatch
+// streak resets and nothing is said.
 // A reminder needs consecutive counting mismatches for at least `mismatchMs`
 // AND at least `minMismatchWindows` windows, and never within `cooldownMs` of
 // the previous one. One counting match resets the streak and hides the notice;
@@ -14,7 +17,7 @@
 import type { MonitorConfig } from './config.ts';
 import { EXERCISE_CODES, type Prediction } from './types.ts';
 
-export type MonitorStatus = 'waiting' | 'uncertain' | 'matching' | 'mismatch';
+export type MonitorStatus = 'waiting' | 'setup' | 'uncertain' | 'matching' | 'mismatch';
 
 export interface MonitorState {
   status: MonitorStatus;
@@ -48,12 +51,13 @@ export function topLabel(probs: number[]): { code: string; confidence: number } 
   return { code: EXERCISE_CODES[best] ?? 'E1', confidence: probs[best] ?? 0 };
 }
 
-// Does this window count? (visible, one person, joints seen, confident)
+// Does this window count? (visible, one person, joints seen, moving, confident)
 export function isReliable(p: Prediction, config: MonitorConfig): boolean {
   return (
     p.visible &&
     p.persons === 1 &&
     p.minJointFraction >= config.minJointFraction &&
+    p.motion >= config.minMotion &&
     p.probs !== null &&
     topLabel(p.probs).confidence >= config.minConfidence
   );
@@ -81,6 +85,9 @@ export function step(
   if (state.lastSeq !== null && p.seq === state.lastSeq) return { state: { ...state, noticeSinceMs }, remind: false };
   const base = { ...state, lastSeq: p.seq, lastArrivalMs: at, noticeSinceMs };
 
+  if (p.mirrorCheck !== 'passed') {
+    return { state: { ...base, ...noStreak, status: 'setup' }, remind: false };
+  }
   if (!isReliable(p, config)) {
     return { state: { ...base, ...noStreak, status: 'uncertain' }, remind: false };
   }

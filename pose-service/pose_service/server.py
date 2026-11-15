@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .config import Config
@@ -37,7 +38,7 @@ class FeedServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, config: Config, latest: LatestMessage, health: dict, port: int | None = None):
+    def __init__(self, config: Config, latest: LatestMessage, health: Callable[[], dict], port: int | None = None):
         self.config = config
         self.latest = latest
         self.health = health
@@ -78,7 +79,7 @@ class FeedHandler(BaseHTTPRequestHandler):
         if "?" in self.path:
             return self._reply(400, {"code": "invalid_request"})
         if self.path == "/v1/health":
-            return self._reply(200, self.server.health)
+            return self._reply(200, self.server.health())
         if self.path == "/v1/prediction":
             message = self.server.latest.get()
             return self._reply(200, message) if message is not None else self._reply(204, None)

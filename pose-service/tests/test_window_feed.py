@@ -58,9 +58,10 @@ class FeedMessage(unittest.TestCase):
 
     def test_contract_v1_without_coordinates(self):
         window = feed(WindowBuffer(3.0, 1.0, 10, 0.8), 4, arm_lift=0.3)[-1]
-        message = Predictor(self.model, 3.0).message(window, now_ms=123)
+        message = Predictor(self.model, 3.0).message(window, "passed", now_ms=123)
+        self.assertEqual(message["mirrorCheck"], "passed")
         self.assertEqual(set(message), {"v", "seq", "modelSha256", "windowSeconds", "framesInWindow",
-                                        "windowEndMs", "labels", "probs", "visibility", "motion"})
+                                        "windowEndMs", "labels", "probs", "visibility", "motion", "mirrorCheck"})
         self.assertEqual(message["v"], 1)
         self.assertEqual(message["labels"], ["E1", "E2", "E3", "E4", "E5"])
         self.assertEqual(LABELS, message["labels"])

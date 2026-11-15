@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_FEED_URL, readMonitorConfig, type MonitorConfig } from './config.ts';
 import { INITIAL_STATE, isReliable, reminderText, step, topLabel, type MonitorState } from './engine.ts';
 import { createHttpFeed } from './feed.ts';
-import { SimulatedFeed } from './simulatedFeed.ts';
+import { SimulatedFeed, type Scenario } from './simulatedFeed.ts';
 import { parsePrediction, type Prediction } from './types.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -17,10 +17,12 @@ const source = (rel: string) => readFileSync(join(HERE, rel), 'utf8').replace(/\
 const CONFIG: MonitorConfig = readMonitorConfig({ production: false, enabled: 'true' });
 
 // One window per second; `code` is the model's top label.
-const window = (seq: number, code: string, confidence = 0.92, extra: Partial<Prediction> = {}): Prediction => {
+const window = (seq: number, code: string, confidence = 0.97, extra: Partial<Prediction> = {}): Prediction => {
   const rest = (1 - confidence) / 4;
   const probs = ['E1', 'E2', 'E3', 'E4', 'E5'].map((c) => (c === code ? confidence : rest));
-  return { seq, windowSeconds: 3, probs, visible: true, persons: 1, minJointFraction: 1, ...extra };
+  return {
+    seq, windowSeconds: 4, probs, visible: true, persons: 1, minJointFraction: 1, motion: 0.5, mirrorCheck: 'passed', ...extra,
+  };
 };
 
 // Feed windows at 1 s intervals starting at t0; returns the times reminders fired.
@@ -52,13 +54,15 @@ test('config: OFF by default; simulation never in production; loopback only', ()
 test('config: defaults and range checks (uncalibrated, configurable)', () => {
   const d = readMonitorConfig({ production: true });
   assert.deepEqual(
-    [d.minConfidence, d.mismatchMs, d.minMismatchWindows, d.cooldownMs, d.noticeMs, d.minJointFraction, d.staleMs],
-    [0.8, 5000, 3, 20000, 10000, 0.8, 3000],
+    [d.minConfidence, d.mismatchMs, d.minMismatchWindows, d.cooldownMs, d.noticeMs, d.minJointFraction, d.minMotion, d.staleMs],
+    [0.95, 5000, 3, 20000, 10000, 0.8, 0.15, 3000],
   );
   const custom = readMonitorConfig({ production: true, minConfidence: '0.9', mismatchSeconds: '4', cooldownSeconds: '30' });
+  assert.equal(readMonitorConfig({ production: true, minMotion: '0.3' }).minMotion, 0.3);
+  assert.equal(readMonitorConfig({ production: true, minMotion: '-1' }).minMotion, 0.15, 'out of range falls back');
   assert.deepEqual([custom.minConfidence, custom.mismatchMs, custom.cooldownMs], [0.9, 4000, 30000]);
   const bad = readMonitorConfig({ production: true, minConfidence: '7', mismatchSeconds: 'abc', cooldownSeconds: '-1' });
-  assert.deepEqual([bad.minConfidence, bad.mismatchMs, bad.cooldownMs], [0.8, 5000, 20000], 'invalid values fall back');
+  assert.deepEqual([bad.minConfidence, bad.mismatchMs, bad.cooldownMs], [0.95, 5000, 20000], 'invalid values fall back');
 });
 
 // ---------------------------------------------------------------- contract
@@ -68,11 +72,17 @@ test('contract v1 is parsed strictly; probabilities may be null when not visible
   const message = {
     v: 1, seq: 7, modelSha256: 'x', windowSeconds: 3, framesInWindow: 80, windowEndMs: 1,
     labels: ['E1', 'E2', 'E3', 'E4', 'E5'], probs: [0.1, 0.1, 0.6, 0.1, 0.1],
-    visibility: { persons: 1, jointFractions: fractions, visible: true }, motion: 0.3,
+    visibility: { persons: 1, jointFractions: fractions, visible: true }, motion: 0.3, mirrorCheck: 'passed',
   };
   assert.deepEqual(parsePrediction(message), {
     seq: 7, windowSeconds: 3, probs: [0.1, 0.1, 0.6, 0.1, 0.1], visible: true, persons: 1, minJointFraction: 0.9,
+    motion: 0.3, mirrorCheck: 'passed',
   });
+  // Missing / unknown mirrorCheck = pending; missing motion = 0 (gated as not moving).
+  const { mirrorCheck: _m, motion: _o, ...older } = message;
+  assert.deepEqual([parsePrediction(older)?.mirrorCheck, parsePrediction(older)?.motion], ['pending', 0]);
+  assert.equal(parsePrediction({ ...message, mirrorCheck: 'yes' })?.mirrorCheck, 'pending');
+  assert.equal(parsePrediction({ ...message, mirrorCheck: 'failed' })?.mirrorCheck, 'failed');
   assert.equal(parsePrediction({ ...message, probs: null, visibility: { ...message.visibility, visible: false } })?.probs, null);
   for (const bad of [null, [], { ...message, v: 2 }, { ...message, labels: ['Es1', 'Es2', 'Es3', 'Es4', 'Es5'] },
     { ...message, probs: [0.5, 0.5] }, { ...message, probs: [2, 0, 0, 0, 0] }, { ...message, visibility: null }]) {
@@ -105,7 +115,8 @@ test('uncertain windows never remind and reset the streak', () => {
   const notVisible = Array.from({ length: 20 }, (_, i) => window(i + 1, 'E3', 0.95, { visible: false, probs: null }));
   const twoPeople = Array.from({ length: 20 }, (_, i) => window(i + 1, 'E3', 0.95, { persons: 2 }));
   const jointsMissing = Array.from({ length: 20 }, (_, i) => window(i + 1, 'E3', 0.95, { minJointFraction: 0.5 }));
-  for (const windows of [lowConfidence, notVisible, twoPeople, jointsMissing]) {
+  const belowDefault = Array.from({ length: 20 }, (_, i) => window(i + 1, 'E3', 0.9));
+  for (const windows of [lowConfidence, notVisible, twoPeople, jointsMissing, belowDefault]) {
     const { reminders, state } = run(windows);
     assert.deepEqual(reminders, []);
     assert.equal(state.status, 'uncertain');
@@ -113,6 +124,30 @@ test('uncertain windows never remind and reset the streak', () => {
   // An uncertain window in the middle breaks the streak.
   const broken = [...mismatching(4), window(5, 'E3', 0.4), ...mismatching(4, 6)];
   assert.deepEqual(run(broken).reminders, []);
+});
+
+test('movement gate: standing / resting windows are uncertain, whatever the label', () => {
+  const still = Array.from({ length: 30 }, (_, i) => window(i + 1, 'E3', 0.99, { motion: 0.05 }));
+  const { reminders, state } = run(still);
+  assert.deepEqual(reminders, []);
+  assert.equal(state.status, 'uncertain');
+  assert.equal(isReliable(window(1, 'E3', 0.99, { motion: CONFIG.minMotion }), CONFIG), true, 'at the threshold counts');
+  // A pause in the middle (resting) breaks the streak.
+  const paused = [...mismatching(4), window(5, 'E3', 0.99, { motion: 0.02 }), ...mismatching(4, 6)];
+  assert.deepEqual(run(paused).reminders, []);
+});
+
+test('mirror check: nothing is acted on until the pose service reports "passed"', () => {
+  for (const mirrorCheck of ['pending', 'failed'] as const) {
+    const windows = Array.from({ length: 30 }, (_, i) => window(i + 1, 'E3', 0.99, { mirrorCheck }));
+    const { reminders, state } = run(windows);
+    assert.deepEqual(reminders, [], mirrorCheck);
+    assert.equal(state.status, 'setup');
+    assert.equal(state.streakWindows, 0);
+  }
+  // Once it passes, monitoring starts from a fresh streak.
+  const pending = Array.from({ length: 10 }, (_, i) => window(i + 1, 'E3', 0.99, { mirrorCheck: 'pending' }));
+  assert.deepEqual(run([...pending, ...mismatching(8, 11)]).reminders, [15000]);
 });
 
 test('cooldown: at most one reminder per ~20 s, then again if it continues', () => {
@@ -192,6 +227,26 @@ test('simulated feed: scenarios behave as labelled', async () => {
   assert.notEqual(await top(), 'E5');
   feed.scenario = 'not_visible';
   assert.equal((await feed.latest())?.visible, false);
+  // Every scenario parses into something the engine treats as labelled.
+  const outcome = async (scenario: Scenario) => {
+    feed.scenario = scenario;
+    let state = INITIAL_STATE;
+    let reminded = false;
+    for (let i = 0; i < 10; i++) {
+      now = 10000 + i * 1000;
+      const prediction = await feed.latest();
+      assert.ok(prediction);
+      const r = step(state, { type: 'prediction', atMs: now, prediction }, CONFIG, 'E5');
+      state = r.state;
+      reminded ||= r.remind;
+    }
+    return { status: state.status, reminded };
+  };
+  assert.deepEqual(await outcome('correct'), { status: 'matching', reminded: false });
+  assert.deepEqual(await outcome('wrong'), { status: 'mismatch', reminded: true });
+  assert.deepEqual(await outcome('low_confidence'), { status: 'uncertain', reminded: false });
+  assert.deepEqual(await outcome('standing_still'), { status: 'uncertain', reminded: false });
+  assert.deepEqual(await outcome('mirror_pending'), { status: 'setup', reminded: false });
   feed.scenario = 'offline';
   await assert.rejects(feed.latest());
 });

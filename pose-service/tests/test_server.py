@@ -13,7 +13,7 @@ class Server(unittest.TestCase):
     def setUp(self):
         self.latest = LatestMessage()
         config = Config(model_path="x").validate()
-        self.server = FeedServer(config, self.latest, {"ok": True, "modelSha256": "a" * 64, "source": "none"}, port=0)
+        self.server = FeedServer(config, self.latest, lambda: {"ok": True, "modelSha256": "a" * 64, "source": "none", "mirrorCheck": "pending"}, port=0)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

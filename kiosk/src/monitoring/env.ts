@@ -14,6 +14,7 @@ export function monitorConfig(): MonitorConfig {
     cooldownSeconds: import.meta.env.VITE_MIRA_MONITOR_COOLDOWN_SECONDS,
     noticeSeconds: import.meta.env.VITE_MIRA_MONITOR_NOTICE_SECONDS,
     minJointFraction: import.meta.env.VITE_MIRA_MONITOR_MIN_JOINT_FRACTION,
+    minMotion: import.meta.env.VITE_MIRA_MONITOR_MIN_MOTION,
     staleSeconds: import.meta.env.VITE_MIRA_MONITOR_STALE_SECONDS,
   });
 }

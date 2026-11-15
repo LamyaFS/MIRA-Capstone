@@ -4,6 +4,8 @@
 
 export const EXERCISE_CODES = ['E1', 'E2', 'E3', 'E4', 'E5'] as const;
 
+export type MirrorCheck = 'pending' | 'passed' | 'failed';
+
 export interface Prediction {
   seq: number;
   windowSeconds: number;
@@ -11,6 +13,8 @@ export interface Prediction {
   visible: boolean;
   persons: number;
   minJointFraction: number; // the least-seen of the 12 joints in this window
+  motion: number; // torso lengths per second (how much the person moves)
+  mirrorCheck: MirrorCheck; // predictions are acted on only once "passed"
 }
 
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -41,5 +45,8 @@ export function parsePrediction(value: unknown): Prediction | null {
     visible: visibility.visible === true,
     persons: isNumber(visibility.persons) ? visibility.persons : 0,
     minJointFraction: Math.min(...(values as number[])),
+    motion: isNumber(record.motion) ? record.motion : 0, // missing = not moving (gated)
+    // Anything but an explicit "passed" (or "failed") is still pending.
+    mirrorCheck: record.mirrorCheck === 'passed' || record.mirrorCheck === 'failed' ? record.mirrorCheck : 'pending',
   };
 }

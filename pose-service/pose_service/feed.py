@@ -18,19 +18,20 @@ LABELS = [name.replace("Es", "E") for name in CLASS_NAMES]
 class Predictor:
     """Turns windows into feed messages with the loaded model."""
 
-    def __init__(self, model: LoadedModel, window_seconds: float):
+    def __init__(self, model: LoadedModel, window_seconds: float, flip_x: bool = False):
         self.model = model
         self.window_seconds = window_seconds
+        self.flip_x = flip_x
         self.seq = 0
 
-    def message(self, window: Window, now_ms: int | None = None) -> dict:
+    def message(self, window: Window, mirror_check: str = "pending", now_ms: int | None = None) -> dict:
         self.seq += 1
         probs: list[float] | None = None
         motion = 0.0
         visible = window.visible
         if visible:
             try:
-                sequence = fill_gaps(frames_to_sequence([f.joints for f in window.frames]))
+                sequence = fill_gaps(frames_to_sequence([f.joints for f in window.frames], self.flip_x))
                 probs = [round(float(p), 6) for p in self.model.probabilities(to_model_input(sequence))[0]]
                 motion = round(motion_level(sequence, window.seconds), 4)
             except PreprocessError:
@@ -50,4 +51,6 @@ class Predictor:
                 "visible": visible,
             },
             "motion": motion,
+            # The kiosk acts on predictions only once this is "passed".
+            "mirrorCheck": mirror_check,
         }

@@ -50,14 +50,18 @@ class NullSource:
                 yield PoseFrame(0.0, 0)
 
 
-# A standing person facing the camera (camera space, metres, Y DOWN).
+# A standing person facing the camera (metres, Y DOWN), with X following
+# Kinect camera space as in KIMORE: the person's RIGHT side has the larger X
+# (KIMORE: right - left shoulder X > 0 in 99.9 % of frames). A plain pinhole
+# back-projection (X growing to the image's right) gives the opposite sign;
+# the mirror check then reports "x_direction" and flip_x = true fixes it.
 _STANDING = {
-    5: (0.18, -0.45, 2.0), 6: (-0.18, -0.45, 2.0),   # shoulders (person's left is camera's +x here)
-    7: (0.22, -0.18, 2.0), 8: (-0.22, -0.18, 2.0),   # elbows
-    9: (0.24, 0.08, 2.0), 10: (-0.24, 0.08, 2.0),    # wrists
-    11: (0.12, 0.05, 2.0), 12: (-0.12, 0.05, 2.0),   # hips
-    13: (0.12, 0.48, 2.0), 14: (-0.12, 0.48, 2.0),   # knees
-    15: (0.12, 0.90, 2.0), 16: (-0.12, 0.90, 2.0),   # ankles
+    5: (-0.18, -0.45, 2.0), 6: (0.18, -0.45, 2.0),   # L/R shoulders
+    7: (-0.22, -0.18, 2.0), 8: (0.22, -0.18, 2.0),   # elbows
+    9: (-0.24, 0.08, 2.0), 10: (0.24, 0.08, 2.0),    # wrists
+    11: (-0.12, 0.05, 2.0), 12: (0.12, 0.05, 2.0),   # hips
+    13: (-0.12, 0.48, 2.0), 14: (0.12, 0.48, 2.0),   # knees
+    15: (-0.12, 0.90, 2.0), 16: (0.12, 0.90, 2.0),   # ankles
 }
 
 

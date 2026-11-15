@@ -50,5 +50,20 @@ file's structure; the real model is never needed in git.
 COCO keypoints 5–16 in this order: L/R shoulder, L/R elbow, L/R wrist, L/R hip,
 L/R knee, L/R ankle. Y is flipped to "Y up"; gaps are filled over time; then the
 notebook's training order: centre on the hip midpoint, divide by the mean torso
-length, resample to 300 frames. Mirror check before trusting live output:
-raising the RIGHT arm must move `R_WRIST` (index 5).
+length, resample to 300 frames.
+
+## Mirror check and `flip_x`
+
+At every start the service waits for the patient to raise their **RIGHT** arm
+and hold it (`mirror_hold_seconds`, default 1 s), alone in view. Until then
+every prediction says `"mirrorCheck": "pending"` and the kiosk gives no
+reminders. The log and `/v1/health` show the outcome:
+
+| Result | Meaning | Fix |
+|---|---|---|
+| `passed` | Camera matches the training data (person's right = larger X, as in KIMORE). | — |
+| `failed`, `x_direction` | X runs the other way (typical for a plain pinhole back-projection). | `flip_x = true` in `config.ini`, restart. |
+| `failed`, `labels_swapped` | The LEFT wrist went up: the adapter swaps left/right keypoints. | Fix the camera adapter; `flip_x` does not help. |
+
+The decision is final until restart. `flip_x` mirrors only X (applied before
+any other preprocessing); Y and Z are untouched.

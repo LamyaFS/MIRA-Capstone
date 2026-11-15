@@ -16,6 +16,7 @@ export interface MonitorConfig {
   cooldownMs: number;
   noticeMs: number;
   minJointFraction: number;
+  minMotion: number; // below this, a window is "uncertain" (standing / resting)
   staleMs: number;
 }
 
@@ -30,6 +31,7 @@ export interface MonitorEnv {
   cooldownSeconds?: string;
   noticeSeconds?: string;
   minJointFraction?: string;
+  minMotion?: string;
   staleSeconds?: string;
 }
 
@@ -45,12 +47,16 @@ export function readMonitorConfig(env: MonitorEnv): MonitorConfig {
     enabled: env.enabled === 'true',
     simulated: !env.production && env.simulated === 'true',
     feedUrl: env.url && isLoopbackUrl(env.url) ? env.url.replace(/\/+$/, '') : DEFAULT_FEED_URL,
-    minConfidence: num(env.minConfidence, 0.8, 0.2, 1),
+    // 0.95: from the KIMORE window evaluation (fewest false reminders).
+    minConfidence: num(env.minConfidence, 0.95, 0.2, 1),
     mismatchMs: num(env.mismatchSeconds, 5, 1, 60) * 1000,
     minMismatchWindows: Math.round(num(env.minMismatchWindows, 3, 1, 20)),
     cooldownMs: num(env.cooldownSeconds, 20, 5, 600) * 1000,
     noticeMs: num(env.noticeSeconds, 10, 3, 60) * 1000,
     minJointFraction: num(env.minJointFraction, 0.8, 0.1, 1),
+    // 0.15 torso lengths/s: just below real exercise (KIMORE 4 s windows: 1st
+    // percentile 0.17). To be calibrated from a recording of standing/resting.
+    minMotion: num(env.minMotion, 0.15, 0, 2),
     staleMs: num(env.staleSeconds, 3, 1, 30) * 1000,
   };
 }
