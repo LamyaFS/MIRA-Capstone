@@ -232,7 +232,7 @@ test('before sign-in the admin gear offers Wi-Fi Settings only', () => {
 
 test('the admin menu is driven by adminItems and keeps every item behind the PIN', () => {
   const app = source('../App.tsx');
-  assert.match(app, /adminItems\(view\.kind, signedIn, adminAllowed\)/);
+  assert.match(app, /adminItems\(view\.kind, signedIn, adminAllowed, robotLinked\)/);
   assert.match(app, /items=\{adminMenuItems\}/);
   assert.match(app, /deviceName=\{signedIn \? deviceName : null\}/, 'no account details before sign-in');
 
@@ -246,6 +246,26 @@ test('the admin menu is driven by adminItems and keeps every item behind the PIN
   assert.match(menu, /onUnlocked=\{\(unlocked\) => \{\s*setSession\(unlocked\);\s*setView\('wifi'\);/);
   assert.match(menu, /view === 'wifi' && agent && session \?/);
   assert.match(menu, /onClose=\{close\}/, 'closing (and the idle timeout) still locks the admin session');
+});
+
+test('Unlink patient: only on the idle screen of a linked robot', () => {
+  assert.deepEqual(adminItems('ready', true, true, true), ['wifi', 'unlink', 'signout']);
+  assert.deepEqual(adminItems('ready', true, true, false), ['wifi', 'signout'], 'not when unlinked');
+  assert.deepEqual(adminItems('connected', true, true, true), ['wifi', 'signout'], 'never during a session');
+  assert.deepEqual(adminItems('error', true, true, true), ['wifi', 'signout']);
+  assert.deepEqual(adminItems('signed-out', false, true, true), ['wifi'], 'never before sign-in');
+  assert.deepEqual(adminItems('connected', true, false, true), [], 'gear hidden during the exercise');
+});
+
+test('Unlink patient: confirmation, then the admin PIN, then the server call', () => {
+  const menu = source('../components/AdminMenu.tsx');
+  assert.match(menu, /canUnlink = items\.includes\('unlink'\) && onUnlink !== undefined/);
+  assert.match(menu, /\{canUnlink \? \(\s*<button[^>]*onClick=\{\(\) => setView\('confirm-unlink'\)\}/);
+  assert.match(menu, /view === 'confirm-unlink' && canUnlink[\s\S]*?onConfirm=\{\(\) => setView\('pin-unlink'\)\}/);
+  assert.match(menu, /view === 'pin-unlink' && canUnlink[\s\S]*?onUnlocked=\{\(unlocked\) => \{[\s\S]*?void runUnlink\(\);/);
+  assert.equal(menu.match(/void runUnlink\(\)/g)?.length, 2, 'called only from the PIN prompt (and its development bypass)');
+  assert.match(menu, /import\.meta\.env\.DEV\s*\?\s*\{ label: 'Unlink without PIN \(development build only\)'/);
+  assert.match(source('../App.tsx'), /const result = await unlinkRobot\(\);/);
 });
 
 test('PINs and Wi-Fi passwords never reach browser storage or logs', () => {

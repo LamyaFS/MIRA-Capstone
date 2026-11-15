@@ -15,18 +15,26 @@ export function adminAllowedDuring(phase: RunnerPhaseKind): boolean {
 // Wi-Fi Settings is protected by the robot's own PIN and needs no Supabase
 // sign-in, so it is also offered before sign-in (first boot, or signed out
 // without a network) to restore connectivity. Signing out exists only for a
-// signed-in kiosk.
+// signed-in kiosk. Unlinking the patient is offered only on the idle robot
+// screen of a linked robot (never during a session; the server also refuses).
 
-export type AdminItem = 'wifi' | 'signout';
+export type AdminItem = 'wifi' | 'unlink' | 'signout';
 export type KioskViewKind = 'loading' | 'config-error' | 'signed-out' | 'not-kiosk' | 'ready' | 'connected' | 'error';
 
 const WIFI_ONLY: readonly AdminItem[] = ['wifi'];
 const ALL_ITEMS: readonly AdminItem[] = ['wifi', 'signout'];
+const LINKED_IDLE_ITEMS: readonly AdminItem[] = ['wifi', 'unlink', 'signout'];
 const NONE: readonly AdminItem[] = [];
 
-export function adminItems(view: KioskViewKind, signedIn: boolean, runnerAllowsAdmin: boolean): readonly AdminItem[] {
+export function adminItems(
+  view: KioskViewKind,
+  signedIn: boolean,
+  runnerAllowsAdmin: boolean,
+  robotLinked = false,
+): readonly AdminItem[] {
   if (view === 'signed-out' || view === 'config-error') return WIFI_ONLY;
   if (!signedIn) return NONE;
   if (view === 'connected' && !runnerAllowsAdmin) return NONE;
+  if (view === 'ready' && robotLinked) return LINKED_IDLE_ITEMS;
   return ALL_ITEMS;
 }

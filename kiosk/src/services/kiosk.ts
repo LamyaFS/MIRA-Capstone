@@ -5,10 +5,13 @@
 //   get_my_active_kiosk_session(); the kiosk has no table SELECT access.
 // * Exercise/session progress goes through the trusted kiosk-session Edge
 //   Function; the kiosk never writes sessions or exercises directly.
+// * Robot linking (QR) and unlinking go through the robot-link Edge Function;
+//   the idle state comes from the auth.uid()-scoped RPC get_my_robot_state().
 
 import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 
 import { supabase } from '../lib/supabase';
+import { parseRobotState, type RobotState } from '../robot/robotState';
 import type {
   KioskSession,
   KioskSessionExercise,
@@ -99,7 +102,9 @@ export async function fetchMyKioskName(userId: string): Promise<string | null> {
   return isRecord(data) && typeof data.full_name === 'string' ? data.full_name : null;
 }
 
-type InvokeResult = { ok: true; data: unknown } | { ok: false; message: string; code: string | null };
+type InvokeResult =
+  | { ok: true; data: unknown }
+  | { ok: false; message: string; code: string | null; retryAfterSeconds?: number };
 
 // Calls a trusted Edge Function with the kiosk's session token. Edge Functions
 // return deliberately safe, user-facing messages; anything else is generic.
@@ -111,7 +116,13 @@ async function invoke(name: string, body: Record<string, unknown>): Promise<Invo
       try {
         const payload: unknown = await error.context.json();
         if (isRecord(payload) && typeof payload.error === 'string') {
-          return { ok: false, message: payload.error, code: typeof payload.code === 'string' ? payload.code : null };
+          const retry = payload.retry_after_seconds;
+          return {
+            ok: false,
+            message: payload.error,
+            code: typeof payload.code === 'string' ? payload.code : null,
+            ...(typeof retry === 'number' && Number.isFinite(retry) ? { retryAfterSeconds: retry } : {}),
+          };
         }
       } catch {
         // fall through
@@ -123,6 +134,45 @@ async function invoke(name: string, body: Record<string, unknown>): Promise<Invo
   } catch {
     return { ok: false, message: GENERIC, code: null };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Persistent robot-to-patient link (QR). The robot never learns who it is
+// linked to while idle: get_my_robot_state() carries no patient details.
+// ---------------------------------------------------------------------------
+
+export async function fetchRobotState(): Promise<RobotState | null> {
+  const { data, error } = await supabase.rpc('get_my_robot_state');
+  if (error) throw new Error('Robot state unavailable');
+  return parseRobotState(data);
+}
+
+export type LinkQrResponse =
+  | { ok: true; qr: string; expiresInSeconds: number }
+  | { ok: false; message: string; code: string | null; retryAfterSeconds: number | null };
+
+// A fresh QR payload for an unlinked robot (robot-link "request"). The payload
+// is shown once in the QR code and never stored or logged by the kiosk.
+export async function requestLinkQr(): Promise<LinkQrResponse> {
+  const result = await invoke('robot-link', { action: 'request' });
+  if (!result.ok) return { ...result, retryAfterSeconds: result.retryAfterSeconds ?? null };
+  if (!isRecord(result.data) || typeof result.data.qr !== 'string') return { ok: false, message: GENERIC, code: null, retryAfterSeconds: null };
+  const expires = result.data.expires_in_seconds;
+  return { ok: true, qr: result.data.qr, expiresInSeconds: typeof expires === 'number' && expires > 0 ? expires : 60 };
+}
+
+export type SimpleResponse = { ok: true } | { ok: false; message: string; code: string | null };
+
+// Start (or join) today's session on this robot for its linked patient.
+export async function startLinkedSession(): Promise<SimpleResponse> {
+  const result = await invoke('kiosk-session', { action: 'start_linked_session' });
+  return result.ok ? { ok: true } : { ok: false, message: result.message, code: result.code };
+}
+
+// Unlink this robot from its patient (admin menu, behind the admin PIN).
+export async function unlinkRobot(): Promise<SimpleResponse> {
+  const result = await invoke('robot-link', { action: 'unlink' });
+  return result.ok ? { ok: true } : { ok: false, message: result.message, code: result.code };
 }
 
 export async function pairSession(request: PairSessionRequest): Promise<PairSessionResponse> {

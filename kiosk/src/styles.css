@@ -874,3 +874,21 @@ button.plan-item:active:not(:disabled) { background: var(--sky-soft); }
 @media (prefers-reduced-motion: reduce) {
   .osk-key:active:not(:disabled) { transform: none; }
 }
+
+/* Robot link (QR) and idle robot screens. The QR is always black on white so
+   phone cameras can read it in either theme. */
+.link-qr-card { display: flex; flex-direction: column; align-items: center; gap: 1.2rem; padding: 2rem; flex: 1 1 auto; min-height: 0; }
+.link-qr-box {
+  /* Sized by width AND height so the whole screen fits without scrolling. */
+  display: flex; align-items: center; justify-content: center; width: min(26rem, 100%, calc(100vh - 38rem)); aspect-ratio: 1;
+  padding: 0.8rem; background: #fff; border: 1px solid var(--line-strong); border-radius: 1.6rem;
+}
+.link-qr { display: block; width: 100%; height: 100%; }
+.link-qr-placeholder { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
+.link .pair-back { min-width: 0; }
+.icon-circle-xl { width: 8rem; height: 8rem; }
+.robot-idle { text-align: center; }
+.robot-idle .lead { max-width: 46rem; }
+.robot-idle-done { background: #dcf5e6; color: #13703f; }
+.robot-start { min-width: 22rem; min-height: max(64px, 5.6rem); font-size: 2.2rem; }
+.robot-idle-hint { margin: 0; font-size: 1.3rem; color: var(--muted); }

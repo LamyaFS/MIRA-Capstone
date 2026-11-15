@@ -15,7 +15,7 @@ import { adminAllowedDuring } from '../admin/visibility';
 
 import { CURRENT_PROGRESS_SOURCE } from '../execution/exerciseProgress';
 import { confirmedResult, type RecordedResult } from '../execution/exerciseResults';
-import { currentExercise, isOpen, nextStep, withStatus } from '../execution/sessionFlow';
+import { afterSkip, currentExercise, isLastOpen, isOpen, nextStep, withStatus } from '../execution/sessionFlow';
 import { dose, exerciseTitle, formatLongDate } from '../lib/format';
 import { updateSession } from '../services/kiosk';
 import type { KioskSession, KioskSessionExercise, SessionUpdateRequest, SessionUpdateResult } from '../types';
@@ -162,7 +162,9 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
     if (!result) return;
     const next = withStatus(exercises, sequenceNumber, 'skipped');
     setExercises(next);
-    await advance(next); // straight on: skipped exercises have no results screen
+    // Skipped exercises have no results screen. Skipping the last one never
+    // finishes the session: the plan screen then offers Finish Session.
+    setPhase({ kind: afterSkip(next) });
   }
 
   async function end() {
@@ -372,7 +374,11 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
       {confirm?.kind === 'skip' ? (
         <ConfirmDialog
           title="Skip this exercise?"
-          message="You can continue with the remaining exercises."
+          message={
+            isLastOpen(exercises, confirm.sequenceNumber)
+              ? 'This is the last exercise. You can finish the session on the next screen.'
+              : 'You can continue with the remaining exercises.'
+          }
           cancelLabel="Cancel"
           confirmLabel="Skip Exercise"
           onCancel={() => setConfirm(null)}

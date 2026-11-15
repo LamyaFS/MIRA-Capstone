@@ -1,5 +1,6 @@
 // MIRA kiosk: a small state machine.
-//   loading -> signed-out | not-kiosk | ready (welcome -> pair) | connected (run session) | error
+//   loading -> signed-out | not-kiosk | ready (robot home: link QR or "MIRA is ready")
+//           | connected (run session) | error
 // The kiosk's identity is its own Supabase Auth user; role and session come
 // from the database (never from the UI). On start/refresh it recovers its own
 // active session via get_my_active_kiosk_session().
@@ -12,12 +13,11 @@ import { AdminMenu } from './components/AdminMenu';
 import { Backdrop } from './components/Backdrop';
 import { KioskHeader, type HeaderTone } from './components/KioskHeader';
 import { LoginView } from './components/LoginView';
-import { PairView } from './components/PairView';
+import { RobotHome } from './components/RobotHome';
 import { SessionRunner } from './components/SessionRunner';
 import { StatusView } from './components/StatusView';
-import { WelcomeView } from './components/WelcomeView';
 import { configError, supabase } from './lib/supabase';
-import { fetchMyActiveSession, fetchMyKioskName, fetchMyRole, signOut } from './services/kiosk';
+import { fetchMyActiveSession, fetchMyKioskName, fetchMyRole, signOut, unlinkRobot } from './services/kiosk';
 import type { KioskView } from './types';
 
 // Header status pill: reflects the real state of this kiosk.
@@ -42,8 +42,11 @@ export default function App() {
   );
   const [authSession, setAuthSession] = useState<Session | null>(null);
   const [deviceName, setDeviceName] = useState<string | null>(null);
-  // UI-only: whether a ready kiosk shows code entry instead of the welcome screen.
-  const [pairing, setPairing] = useState(false);
+  // Whether this robot is linked to a patient (reported by the robot home
+  // screen); offers "Unlink patient" in the admin menu while idle.
+  const [robotLinked, setRobotLinked] = useState(false);
+  // Bumped after an unlink so the robot home screen re-checks straight away.
+  const [robotRefresh, setRobotRefresh] = useState(0);
   // Admin gear: hidden by the session runner during countdown / live exercise.
   const [adminAllowed, setAdminAllowed] = useState(true);
   // Protected recovery route: the connection-problem screen can open Wi-Fi
@@ -114,6 +117,14 @@ export default function App() {
     void signOut();
   }, []);
 
+  // Admin "Unlink patient" (after the admin PIN). The server refuses while a
+  // session is running; on success the robot goes back to its link QR code.
+  const handleUnlink = useCallback(async () => {
+    const result = await unlinkRobot();
+    if (result.ok) setRobotRefresh((n) => n + 1);
+    return result;
+  }, []);
+
   let content;
   switch (view.kind) {
     case 'config-error':
@@ -135,21 +146,11 @@ export default function App() {
       );
       break;
     case 'ready':
-      content = pairing ? (
-        <PairView
-          onPaired={() => {
-            setPairing(false);
-            reload();
-          }}
-          onBack={() => setPairing(false)}
-        />
-      ) : (
-        <WelcomeView onStart={() => setPairing(true)} />
-      );
+      content = <RobotHome refreshKey={robotRefresh} onSessionStarted={reload} onLinkedChange={setRobotLinked} />;
       break;
     case 'connected':
       // Keyed by session: a new session always starts with fresh runner state.
-      // onClosed re-asks the server (normally: no active session -> pairing).
+      // onClosed re-asks the server (normally: no active session -> robot home).
       content = (
         <SessionRunner key={view.session.sessionId} session={view.session} onClosed={reload} onAdminAllowedChange={setAdminAllowed} />
       );
@@ -169,7 +170,7 @@ export default function App() {
   }
 
   const signedIn = authSession !== null && view.kind !== 'signed-out' && view.kind !== 'config-error';
-  const adminMenuItems = adminItems(view.kind, signedIn, adminAllowed);
+  const adminMenuItems = adminItems(view.kind, signedIn, adminAllowed, robotLinked);
 
   return (
     <div className="app">
@@ -180,6 +181,7 @@ export default function App() {
             items={adminMenuItems}
             deviceName={signedIn ? deviceName : null}
             onSignOut={handleSignOut}
+            onUnlink={handleUnlink}
             request={adminRequest}
             onRequestHandled={clearAdminRequest}
           />
