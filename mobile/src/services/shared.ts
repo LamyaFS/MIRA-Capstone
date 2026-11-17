@@ -29,7 +29,7 @@ const EXERCISE_STATUSES = ['pending', 'active', 'completed', 'skipped'] as const
 const SEVERITIES = ['positive', 'info', 'warning'] as const;
 
 export const ASSIGNMENT_COLUMNS =
-  'id, sets, repetitions, frequency, instructions, assigned_at, ' +
+  'id, sets, repetitions, rest_seconds, instructions, assigned_at, ' +
   'exercise:exercises(code, name, description, instructions, category)';
 
 export const SESSION_COLUMNS =
@@ -67,7 +67,7 @@ export function parseAssignment(value: unknown): Assignment {
     id: reqString(record, 'id'),
     sets: reqNumber(record, 'sets'),
     repetitions: reqNumber(record, 'repetitions'),
-    frequency: reqString(record, 'frequency'),
+    restSeconds: reqNumber(record, 'rest_seconds'),
     therapistInstructions: optString(record, 'instructions'),
     assignedAt: reqString(record, 'assigned_at'),
     exercise: parseExercise(record.exercise),

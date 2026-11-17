@@ -892,3 +892,8 @@ button.plan-item:active:not(:disabled) { background: var(--sky-soft); }
 .robot-idle-done { background: #dcf5e6; color: #13703f; }
 .robot-start { min-width: 22rem; min-height: max(64px, 5.6rem); font-size: 2.2rem; }
 .robot-idle-hint { margin: 0; font-size: 1.3rem; color: var(--muted); }
+
+/* Rest between sets (live exercise screen). */
+.exec-rest { gap: 0.6rem; }
+.exec-rest-label { font-size: 1.6rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #1c5cab; }
+.exec-rest-skip { margin-top: 0.8rem; }

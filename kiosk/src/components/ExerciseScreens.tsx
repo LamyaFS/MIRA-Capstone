@@ -1,7 +1,7 @@
 // Exercise preparation and execution screens. They render progress and call
 // back to the SessionRunner; they never talk to the backend themselves.
 
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 import {
   allSetsDone,
@@ -12,10 +12,11 @@ import {
   type ProgressEvent,
 } from '../execution/exerciseProgress';
 import { completionValues, prescribedTotalRepetitions } from '../execution/exerciseResults';
+import { afterSetComplete, formatRest, NEXT_SET_CUE, restCue, secondsLeft } from '../execution/restBetweenSets';
 import { dose, exerciseTitle } from '../lib/format';
 import { instructionSteps } from '../lib/videoMedia';
 import type { KioskSessionExercise } from '../types';
-import { buildSpokenSegments } from '../speech/spokenGuidance';
+import { browserSpeechEngine, buildSpokenSegments, SpokenGuidanceController } from '../speech/spokenGuidance';
 import { useSpokenGuidance } from '../speech/useSpokenGuidance';
 import { DoseTiles } from './DoseTiles';
 import { ExerciseImage } from './ExerciseImage';
@@ -209,6 +210,47 @@ export function ExecuteScreen({ exercise, index, total, busy, error, onComplete,
   const done = allSetsDone(progress);
   const displaySet = Math.min(progress.currentSet, progress.prescribedSets);
 
+  // Rest between sets (therapist-set, 0 = none). Display and speech only: it
+  // never changes counts, results or the session.
+  const [rest, setRest] = useState<{ endsAtMs: number } | null>(null);
+  const [nowMs, setNowMs] = useState(0);
+  const [cues] = useState(() => new SpokenGuidanceController(browserSpeechEngine(), () => undefined));
+  useEffect(() => () => cues.stop(), [cues]); // leaving the screen silences the cues
+
+  const handleEvent = (event: ProgressEvent) => {
+    const next = progressReducer(progress, event);
+    if (next === progress) return;
+    dispatch(event);
+    if (event.type !== 'set_complete') return;
+    const after = afterSetComplete(next, exercise.prescribedRestSeconds);
+    if (after.kind === 'rest') {
+      const now = Date.now();
+      setNowMs(now);
+      setRest({ endsAtMs: now + after.seconds * 1000 });
+      cues.speak([restCue(after.seconds)]);
+    } else if (after.kind === 'next-set') {
+      cues.speak([NEXT_SET_CUE]);
+    }
+  };
+
+  const endRest = useCallback(() => {
+    setRest(null);
+    cues.speak([NEXT_SET_CUE]);
+  }, [cues]);
+
+  useEffect(() => {
+    if (!rest) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      if (now >= rest.endsAtMs) endRest();
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [rest, endRest]);
+
+  const restLeft = rest ? secondsLeft(rest.endsAtMs, nowMs) : 0;
+  const restUnit = restLeft >= 60 ? 'left' : restLeft === 1 ? 'second left' : 'seconds left';
+
   return (
     <main className="screen exec">
       <header className="exec-head">
@@ -226,18 +268,33 @@ export function ExecuteScreen({ exercise, index, total, busy, error, onComplete,
         <section className="card exec-progress" aria-labelledby="exec-progress-title">
           <div className="exec-progress-head">
             <h2 id="exec-progress-title" className="exec-set">
-              {done ? 'All sets complete' : `Set ${displaySet} of ${progress.prescribedSets}`}
+              {done
+                ? 'All sets complete'
+                : rest
+                  ? `Rest before set ${displaySet} of ${progress.prescribedSets}`
+                  : `Set ${displaySet} of ${progress.prescribedSets}`}
             </h2>
             <SourceTag />
           </div>
-          {/* No timer: the therapist's sets and repetitions define the exercise. */}
-          <div className="exec-current" aria-live="polite">
-            <span className="counter-big">
-              {done ? progress.prescribedRepetitions : progress.repetitionsInSet}{' '}
-              <span className="counter-of">of {progress.prescribedRepetitions}</span>
-            </span>
-            <span className="counter-label">repetitions this set</span>
-          </div>
+          {/* The therapist's sets, repetitions and rest define the exercise. */}
+          {rest ? (
+            <div className="exec-current exec-rest" role="timer" aria-live="polite">
+              <span className="exec-rest-label">Rest</span>
+              <span className="counter-big">{formatRest(restLeft)}</span>
+              <span className="counter-label">{restUnit}</span>
+              <button className="btn btn-primary btn-lg exec-rest-skip" onClick={endRest} disabled={busy}>
+                Skip rest <Icon name="arrowRight" />
+              </button>
+            </div>
+          ) : (
+            <div className="exec-current" aria-live="polite">
+              <span className="counter-big">
+                {done ? progress.prescribedRepetitions : progress.repetitionsInSet}{' '}
+                <span className="counter-of">of {progress.prescribedRepetitions}</span>
+              </span>
+              <span className="counter-label">repetitions this set</span>
+            </div>
+          )}
           <div className="tallies">
             <Tally label="Sets completed" done={progress.setsCompleted} target={progress.prescribedSets} />
             <Tally
@@ -246,12 +303,14 @@ export function ExecuteScreen({ exercise, index, total, busy, error, onComplete,
               target={prescribedTotalRepetitions(progress.prescribedSets, progress.prescribedRepetitions)}
             />
           </div>
-          <DevProgressControls
-            progress={progress}
-            dispatch={dispatch}
-            busy={busy}
-            onCompleteExercise={() => onComplete(completionValues(progress))}
-          />
+          {rest ? null : (
+            <DevProgressControls
+              progress={progress}
+              dispatch={handleEvent}
+              busy={busy}
+              onCompleteExercise={() => onComplete(completionValues(progress))}
+            />
+          )}
         </section>
         <MovementQualityCard variant="live" />
       </div>

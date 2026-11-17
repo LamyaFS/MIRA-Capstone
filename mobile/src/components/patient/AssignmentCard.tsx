@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { ExerciseThumbnail } from '@/components/ui/ExerciseImage';
 import { ListItem } from '@/components/ui/ListItem';
 import { getExerciseVideo } from '@/constants/exerciseMedia';
-import { formatSetsReps } from '@/lib/format';
+import { describeDose, formatDose } from '@/lib/dose';
 import { colors, spacing, typography } from '@/theme';
 import type { Assignment } from '@/types/patient';
 
@@ -18,17 +18,17 @@ interface Props {
 export function AssignmentCard({ assignment, onPress, detailed = false }: Props) {
   const { exercise } = assignment;
   const name = exercise?.name ?? 'Exercise unavailable';
-  const dosage = formatSetsReps(assignment.sets, assignment.repetitions);
+  const dosage = formatDose(assignment);
   const hasVideo = exercise ? getExerciseVideo({ code: exercise.code, name: exercise.name }) !== null : false;
 
   return (
     <Card
       onPress={onPress}
-      accessibilityLabel={`${name}, ${dosage}, ${assignment.frequency}${hasVideo ? ', demonstration video available' : ''}`}
+      accessibilityLabel={`${name}, ${describeDose(assignment)}${hasVideo ? ', demonstration video available' : ''}`}
     >
       <ListItem
         title={name}
-        subtitle={`${dosage} · ${assignment.frequency}`}
+        subtitle={dosage}
         leading={<ExerciseThumbnail code={exercise?.code} name={exercise?.name} size={56} />}
         right={hasVideo ? <Badge label="▶ Video" tone="primary" /> : undefined}
         chevron

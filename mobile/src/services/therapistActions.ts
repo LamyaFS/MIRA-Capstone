@@ -5,6 +5,7 @@
 // The client never sends role, therapist_id, patient_code or onboarding state,
 // and never writes assignments or relationships directly.
 
+import { DOSE_LIMITS, validateDose } from '@/lib/dose';
 import { asArray, asRecord, reqNumber, reqString } from '@/lib/parse';
 import { supabase } from '@/lib/supabase';
 import type {
@@ -21,22 +22,12 @@ import type {
 import { invokeEdgeFunction } from './edge';
 import { run } from './shared';
 
-// Must match the manage-prescription / SQL limits.
-export const PRESCRIPTION_LIMITS = { maxSets: 20, maxRepetitions: 100, maxFrequency: 100, maxInstructions: 1000 };
-
+// Ranges: src/lib/dose.ts (must match manage-prescription and the database).
 export function validatePrescription(values: PrescriptionValues): string | null {
-  const { sets, repetitions, frequency, instructions } = values;
-  if (!Number.isInteger(sets) || sets < 1 || sets > PRESCRIPTION_LIMITS.maxSets) {
-    return `Sets must be a whole number between 1 and ${PRESCRIPTION_LIMITS.maxSets}.`;
-  }
-  if (!Number.isInteger(repetitions) || repetitions < 1 || repetitions > PRESCRIPTION_LIMITS.maxRepetitions) {
-    return `Repetitions must be a whole number between 1 and ${PRESCRIPTION_LIMITS.maxRepetitions}.`;
-  }
-  if (!frequency.trim() || frequency.trim().length > PRESCRIPTION_LIMITS.maxFrequency) {
-    return 'Please enter a frequency.';
-  }
-  if (instructions && instructions.length > PRESCRIPTION_LIMITS.maxInstructions) {
-    return `Instructions can be at most ${PRESCRIPTION_LIMITS.maxInstructions} characters.`;
+  const doseError = validateDose(values);
+  if (doseError) return doseError;
+  if (values.instructions && values.instructions.length > DOSE_LIMITS.maxInstructions) {
+    return `Instructions can be at most ${DOSE_LIMITS.maxInstructions} characters.`;
   }
   return null;
 }
@@ -49,7 +40,7 @@ export function fetchActiveExercises(): Promise<ExerciseOption[]> {
   return run(async () => {
     const { data, error } = await supabase
       .from('exercises')
-      .select('id, code, name, description, default_sets, default_repetitions')
+      .select('id, code, name, description')
       .eq('is_active', true)
       .order('code', { ascending: true });
     if (error) throw error;
@@ -60,8 +51,6 @@ export function fetchActiveExercises(): Promise<ExerciseOption[]> {
         code: reqString(record, 'code'),
         name: reqString(record, 'name'),
         description: reqString(record, 'description'),
-        defaultSets: reqNumber(record, 'default_sets'),
-        defaultRepetitions: reqNumber(record, 'default_repetitions'),
       };
     });
   });
@@ -99,7 +88,7 @@ function valuesBody(values: PrescriptionValues) {
   return {
     sets: values.sets,
     repetitions: values.repetitions,
-    frequency: values.frequency.trim(),
+    rest_seconds: values.restSeconds,
     instructions: values.instructions?.trim() ? values.instructions.trim() : null,
   };
 }

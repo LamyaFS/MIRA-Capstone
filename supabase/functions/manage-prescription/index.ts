@@ -2,9 +2,12 @@
 // Trusted create / replace / deactivate of therapist exercise prescriptions.
 //
 // Input (JSON), exactly one of:
-//   { action: "create", patient_id, exercise_id, sets, repetitions, frequency, instructions? }
-//   { action: "replace", assignment_id, sets, repetitions, frequency, instructions? }
+//   { action: "create", patient_id, exercise_id, sets, repetitions, rest_seconds, instructions? }
+//   { action: "replace", assignment_id, sets, repetitions, rest_seconds, instructions? }
 //   { action: "deactivate", assignment_id }
+// Dose ranges: sets 1-5, repetitions per set 1-30, rest between sets 0-180 s
+// (validate.ts; re-validated by the SQL functions and table constraints).
+// The free-text frequency is retired and no longer accepted.
 // The therapist is ALWAYS derived from the authenticated caller; the client can
 // never choose therapist_id. The SQL functions (service_role only) re-validate
 // everything and run each operation in one transaction.
@@ -17,16 +20,9 @@ import {
   readJsonBody,
   RequestError,
 } from "../_shared/http.ts";
-import { isUuid, parseRpcResult } from "../_shared/rpc.ts";
+import { parseRpcResult } from "../_shared/rpc.ts";
 import { createAdminClient, getBearerToken, getCallerUser } from "../_shared/supabase.ts";
-
-const ACTION_KEYS = {
-  create: ["action", "patient_id", "exercise_id", "sets", "repetitions", "frequency", "instructions"],
-  replace: ["action", "assignment_id", "sets", "repetitions", "frequency", "instructions"],
-  deactivate: ["action", "assignment_id"],
-} as const;
-type Action = keyof typeof ACTION_KEYS;
-const ALL_KEYS = [...new Set(Object.values(ACTION_KEYS).flat())];
+import { ALL_KEYS, validatePrescriptionRequest, VALIDATION_MESSAGES } from "./validate.ts";
 
 const GENERIC_ERROR = "Unable to update the prescription. Please try again.";
 
@@ -40,36 +36,11 @@ const CODE_RESPONSES: Record<string, { status: number; message: string }> = {
   duplicate_active: { status: 409, message: "This patient already has an active prescription for this exercise from you." },
   already_inactive: { status: 409, message: "This prescription is no longer active." },
   no_change: { status: 409, message: "The prescription has not changed." },
-  invalid_sets: { status: 400, message: "Sets must be a whole number between 1 and 20." },
-  invalid_repetitions: { status: 400, message: "Repetitions must be a whole number between 1 and 100." },
-  invalid_frequency: { status: 400, message: "Please enter a frequency (up to 100 characters)." },
-  invalid_instructions: { status: 400, message: "Instructions can be at most 1000 characters." },
+  invalid_sets: { status: 400, message: VALIDATION_MESSAGES.invalid_sets },
+  invalid_repetitions: { status: 400, message: VALIDATION_MESSAGES.invalid_repetitions },
+  invalid_rest: { status: 400, message: VALIDATION_MESSAGES.invalid_rest },
+  invalid_instructions: { status: 400, message: VALIDATION_MESSAGES.invalid_instructions },
 };
-
-function requireInt(value: unknown, field: string): number {
-  if (typeof value !== "number" || !Number.isInteger(value)) {
-    throw new RequestError(400, `${field} must be a whole number.`);
-  }
-  return value;
-}
-
-function requireText(value: unknown, field: string): string {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new RequestError(400, `Please enter ${field}.`);
-  }
-  return value;
-}
-
-function optionalText(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string") throw new RequestError(400, "Instructions must be text.");
-  return value.trim() === "" ? null : value;
-}
-
-function requireId(value: unknown): string {
-  if (!isUuid(value)) throw new RequestError(400, "Invalid request.");
-  return value;
-}
 
 Deno.serve(async (req: Request): Promise<Response> => {
   const correlationId = crypto.randomUUID();
@@ -86,39 +57,35 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (!caller) return errorResponse(401, "Authentication required.", correlationId);
 
     const body = await readJsonBody(req, ALL_KEYS);
-    const action = body.action;
-    if (action !== "create" && action !== "replace" && action !== "deactivate") {
-      throw new RequestError(400, "Unsupported action.");
-    }
-    const allowed: readonly string[] = ACTION_KEYS[action as Action];
-    if (Object.keys(body).some((key) => !allowed.includes(key))) {
-      throw new RequestError(400, "Request contains unsupported fields.");
-    }
+    const validation = validatePrescriptionRequest(body);
+    if (!validation.ok) throw new RequestError(400, VALIDATION_MESSAGES[validation.code]);
+    const request = validation.request;
+    const action = request.action;
 
     let rpc;
-    if (action === "create") {
+    if (request.action === "create") {
       rpc = await admin.rpc("create_prescription", {
         p_caller_profile_id: caller.id,
-        p_patient_id: requireId(body.patient_id),
-        p_exercise_id: requireId(body.exercise_id),
-        p_sets: requireInt(body.sets, "Sets"),
-        p_repetitions: requireInt(body.repetitions, "Repetitions"),
-        p_frequency: requireText(body.frequency, "a frequency"),
-        p_instructions: optionalText(body.instructions),
+        p_patient_id: request.patientId,
+        p_exercise_id: request.exerciseId,
+        p_sets: request.sets,
+        p_repetitions: request.repetitions,
+        p_rest_seconds: request.restSeconds,
+        p_instructions: request.instructions,
       });
-    } else if (action === "replace") {
+    } else if (request.action === "replace") {
       rpc = await admin.rpc("replace_prescription", {
         p_caller_profile_id: caller.id,
-        p_assignment_id: requireId(body.assignment_id),
-        p_sets: requireInt(body.sets, "Sets"),
-        p_repetitions: requireInt(body.repetitions, "Repetitions"),
-        p_frequency: requireText(body.frequency, "a frequency"),
-        p_instructions: optionalText(body.instructions),
+        p_assignment_id: request.assignmentId,
+        p_sets: request.sets,
+        p_repetitions: request.repetitions,
+        p_rest_seconds: request.restSeconds,
+        p_instructions: request.instructions,
       });
     } else {
       rpc = await admin.rpc("deactivate_prescription", {
         p_caller_profile_id: caller.id,
-        p_assignment_id: requireId(body.assignment_id),
+        p_assignment_id: request.assignmentId,
       });
     }
 
