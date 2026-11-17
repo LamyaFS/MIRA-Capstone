@@ -31,6 +31,14 @@ No smoothing: gaps are filled over time in each window.
 - torch and numpy come from the Jetson's JetPack environment
   (`requirements-jetson.txt`; versions still TODO).
 
+### Repetition counting
+
+`pose_service/reps.py` counts repetitions for every exercise with simple rules
+(one signal per exercise, hysteresis, minimum/maximum repetition time, only
+while one person is visible). The counts are added to the feed as `reps`;
+thresholds per exercise in `config.ini` (`[reps.E1]` ... `[reps.E5]`).
+Details and the KIMORE threshold analysis: `docs/rep-counting.md`.
+
 ## Setup (Windows laptop, CPU only)
 
 ```

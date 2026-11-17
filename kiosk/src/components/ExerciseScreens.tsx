@@ -10,13 +10,16 @@ import {
   setTargetReached,
   type ExerciseProgress,
   type ProgressEvent,
+  type ProgressSource,
 } from '../execution/exerciseProgress';
 import { completionValues, prescribedTotalRepetitions } from '../execution/exerciseResults';
 import { dose, exerciseTitle } from '../lib/format';
 import { instructionSteps } from '../lib/videoMedia';
+import { SET_COMPLETE_TEXT, spokenNumber } from '../monitoring/cameraReps';
 import { useActivityMonitor } from '../monitoring/useActivityMonitor';
+import { useCameraReps } from '../monitoring/useCameraReps';
 import type { KioskSessionExercise } from '../types';
-import { buildSpokenSegments } from '../speech/spokenGuidance';
+import { browserSpeechEngine, buildSpokenSegments, SpokenGuidanceController } from '../speech/spokenGuidance';
 import { useSpokenGuidance } from '../speech/useSpokenGuidance';
 import { DoseTiles } from './DoseTiles';
 import { ExerciseImage } from './ExerciseImage';
@@ -167,21 +170,46 @@ function DevProgressControls({
   dispatch,
   busy,
   onCompleteExercise,
+  mode = 'manual',
+  showUndo = false,
 }: {
   progress: ExerciseProgress;
   dispatch: (event: ProgressEvent) => void;
   busy: boolean;
   onCompleteExercise: () => void;
+  // 'camera': the camera counts; the buttons only correct it (-1 / +1).
+  mode?: 'manual' | 'camera';
+  showUndo?: boolean; // offer -1 (camera counting enabled)
 }) {
   const done = allSetsDone(progress);
   const reached = setTargetReached(progress);
   return (
-    <section className="dev-controls" aria-label="Development controls">
-      <p className="dev-label">DEVELOPMENT CONTROLS</p>
+    <section className="dev-controls" aria-label={mode === 'camera' ? 'Camera count corrections' : 'Development controls'}>
+      <p className="dev-label">{mode === 'camera' ? 'COUNTED BY CAMERA · TAP TO CORRECT' : 'DEVELOPMENT CONTROLS'}</p>
+      {!done && reached && mode === 'camera' ? (
+        <p className="set-complete-prompt" role="status">
+          {SET_COMPLETE_TEXT}
+        </p>
+      ) : null}
       <div className="dev-buttons">
+        {!done && showUndo ? (
+          <button
+            className="btn btn-outline"
+            onClick={() => dispatch({ type: 'repetition_undo' })}
+            disabled={busy || progress.repetitionsInSet === 0}
+            aria-label="Remove one repetition"
+          >
+            −1
+          </button>
+        ) : null}
         {!done && !reached ? (
-          <button className="btn btn-primary" onClick={() => dispatch({ type: 'repetition' })} disabled={busy}>
-            + Repetition
+          <button
+            className={mode === 'camera' ? 'btn btn-outline' : 'btn btn-primary'}
+            onClick={() => dispatch({ type: 'repetition' })}
+            disabled={busy}
+            aria-label={mode === 'camera' ? 'Add one repetition' : undefined}
+          >
+            {mode === 'camera' ? '+1' : '+ Repetition'}
           </button>
         ) : null}
         {!done && reached ? (
@@ -202,7 +230,8 @@ function DevProgressControls({
 interface ExecuteProps extends Position, SecondaryActions {
   exercise: KioskSessionExercise;
   error: string | null;
-  onComplete: (values: { setsCompleted: number; repetitionsCompleted: number }) => void;
+  // `source` is shown on the results screen only; it is never sent to the server.
+  onComplete: (values: { setsCompleted: number; repetitionsCompleted: number }, source: ProgressSource) => void;
 }
 
 export function ExecuteScreen({ exercise, index, total, busy, error, onComplete, onSkip, onEnd }: ExecuteProps) {
@@ -211,10 +240,60 @@ export function ExecuteScreen({ exercise, index, total, busy, error, onComplete,
     initialProgress(exercise.prescribedSets, exercise.prescribedRepetitions),
   );
   const done = allSetsDone(progress);
+  const reached = setTargetReached(progress);
   const displaySet = Math.min(progress.currentSet, progress.prescribedSets);
   // Wrong-exercise reminder (off unless VITE_MIRA_MONITOR_ENABLED=true). Display
   // only: it never changes counts, results or the session.
   const monitor = useActivityMonitor(exercise);
+
+  // Camera repetition counting (off unless VITE_MIRA_REP_COUNTING_ENABLED=true).
+  // Camera counts go through the same progress events as the taps (so the
+  // prescription cap applies); -1 / +1 correct them and are never spoken.
+  const progressRef = useRef(progress);
+  const promptedSetRef = useRef<number | null>(null);
+  const spokenRef = useRef(false);
+  const [usedCamera, setUsedCamera] = useState(false);
+  const [corrected, setCorrected] = useState(false);
+  const [cues] = useState(() => new SpokenGuidanceController(browserSpeechEngine(), () => undefined));
+  useEffect(() => () => cues.stop(), [cues]); // leaving the screen silences the cues
+  useEffect(() => {
+    progressRef.current = progress;
+  });
+
+  const camera = useCameraReps(exercise, !done && !reached, (n) => {
+    const before = progressRef.current;
+    let next = before;
+    for (let i = 0; i < n; i++) next = progressReducer(next, { type: 'repetition' });
+    const added = next.totalRepetitions - before.totalRepetitions;
+    if (added <= 0) return;
+    for (let i = 0; i < added; i++) dispatch({ type: 'repetition' });
+    progressRef.current = next;
+    setUsedCamera(true);
+    const segments = spokenRef.current ? [spokenNumber(next.repetitionsInSet)] : [];
+    if (setTargetReached(next) && !allSetsDone(next)) {
+      promptedSetRef.current = next.currentSet;
+      segments.push(SET_COMPLETE_TEXT);
+    }
+    if (segments.length > 0) cues.speak(segments);
+  });
+  useEffect(() => {
+    spokenRef.current = camera.spokenCount;
+  });
+
+  // Target reached by a correction or by hand: prompt once per set.
+  useEffect(() => {
+    if (!camera.enabled || done || !reached || promptedSetRef.current === progress.currentSet) return;
+    promptedSetRef.current = progress.currentSet;
+    cues.speak([SET_COMPLETE_TEXT]);
+  }, [camera.enabled, done, reached, progress.currentSet, cues]);
+
+  const handleEvent = (event: ProgressEvent) => {
+    if (camera.enabled && (event.type === 'repetition' || event.type === 'repetition_undo')) setCorrected(true);
+    dispatch(event);
+    if (event.type === 'set_complete') camera.rebaseline(); // the next set counts from now
+  };
+  const countSource: ProgressSource = usedCamera ? (corrected ? 'camera-corrected' : 'camera') : 'manual-development';
+  const liveSource: ProgressSource = camera.source === 'camera' ? (corrected ? 'camera-corrected' : 'camera') : countSource;
 
   return (
     <main className="screen exec">
@@ -222,8 +301,8 @@ export function ExecuteScreen({ exercise, index, total, busy, error, onComplete,
       {import.meta.env.DEV && monitor.simulation ? (
         <MonitorDevPanel simulation={monitor.simulation} status={monitor.status} />
       ) : null}
-      {import.meta.env.VITE_MIRA_MONITOR_DEBUG === 'true' && monitor.debug ? (
-        <MonitorDebugOverlay debug={monitor.debug} />
+      {import.meta.env.VITE_MIRA_MONITOR_DEBUG === 'true' && (monitor.debug || camera.debug) ? (
+        <MonitorDebugOverlay debug={monitor.debug} reps={camera.debug} cameraSource={camera.source} />
       ) : null}
       <header className="exec-head">
         <p className="exercise-count">
@@ -242,8 +321,13 @@ export function ExecuteScreen({ exercise, index, total, busy, error, onComplete,
             <h2 id="exec-progress-title" className="exec-set">
               {done ? 'All sets complete' : `Set ${displaySet} of ${progress.prescribedSets}`}
             </h2>
-            <SourceTag />
+            <SourceTag source={liveSource} />
           </div>
+          {camera.enabled && camera.source === 'manual' && !done ? (
+            <p className="camera-fallback" role="status">
+              Camera count not available right now: count by hand.
+            </p>
+          ) : null}
           {/* No timer: the therapist's sets and repetitions define the exercise. */}
           <div className="exec-current" aria-live="polite">
             <span className="counter-big">
@@ -262,9 +346,11 @@ export function ExecuteScreen({ exercise, index, total, busy, error, onComplete,
           </div>
           <DevProgressControls
             progress={progress}
-            dispatch={dispatch}
+            dispatch={handleEvent}
             busy={busy}
-            onCompleteExercise={() => onComplete(completionValues(progress))}
+            onCompleteExercise={() => onComplete(completionValues(progress), countSource)}
+            mode={camera.source === 'camera' ? 'camera' : 'manual'}
+            showUndo={camera.enabled}
           />
         </section>
         <MovementQualityCard variant="live" />

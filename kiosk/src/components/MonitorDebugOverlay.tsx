@@ -7,7 +7,8 @@ import { createPortal } from 'react-dom';
 
 import type { UncertainReason } from '../monitoring/engine';
 import { topLabel } from '../monitoring/engine';
-import { EXERCISE_CODES } from '../monitoring/types';
+import { EXERCISE_CODES, type RepLimit } from '../monitoring/types';
+import type { CameraRepsDebug } from '../monitoring/useCameraReps';
 import type { MonitorDebug } from '../monitoring/useActivityMonitor';
 
 // MIRA exercise names (public.exercises), for reading the overlay at a distance.
@@ -37,36 +38,67 @@ const STATUS: Record<MonitorDebug['status'], string> = {
 
 const pct = (value: number) => `${Math.round(value * 100)}%`;
 
-export function MonitorDebugOverlay({ debug }: { debug: MonitorDebug }) {
-  const p = debug.prediction;
+function thresholdText(limit: RepLimit): string {
+  const unit = limit.unit === 'deg' ? '°' : limit.unit === 'torso' ? ' torso' : '';
+  if (limit.mode === 'up') return `up > ${limit.enter}${unit}, back < ${limit.exit}${unit}`;
+  if (limit.mode === 'down') return `down < ${limit.enter}${unit}, back > ${limit.exit}${unit}`;
+  return `|swing| > ${limit.enter}${unit}, back < ${limit.exit}${unit} (${limit.mode === 'cycle' ? 'left + right = 1' : 'each side = 1'})`;
+}
+
+export function MonitorDebugOverlay({
+  debug,
+  reps = null,
+  cameraSource = 'off',
+}: {
+  debug: MonitorDebug | null;
+  reps?: CameraRepsDebug | null;
+  cameraSource?: string;
+}) {
+  const p = debug?.prediction ?? null;
   const top = p?.probs ? topLabel(p.probs) : null;
   return createPortal(
     <aside className="monitor-debug" aria-label="Activity monitor debug (testing only)">
       <strong>TEST · activity monitor</strong>
-      <span>
-        Assigned: {debug.expectedCode} {NAMES[debug.expectedCode] ?? ''}
-      </span>
-      <span className="monitor-debug-big">
-        Model: {top ? `${top.code} ${NAMES[top.code] ?? ''} · ${pct(top.confidence)}` : '—'}
-      </span>
-      {p?.probs ? (
-        <span className="monitor-debug-probs">
-          {EXERCISE_CODES.map((code, i) => `${code} ${pct(p.probs?.[i] ?? 0)}`).join('   ')}
-        </span>
+      {debug ? (
+        <>
+          <span>
+            Assigned: {debug.expectedCode} {NAMES[debug.expectedCode] ?? ''}
+          </span>
+          <span className="monitor-debug-big">
+            Model: {top ? `${top.code} ${NAMES[top.code] ?? ''} · ${pct(top.confidence)}` : '—'}
+          </span>
+          {p?.probs ? (
+            <span className="monitor-debug-probs">
+              {EXERCISE_CODES.map((code, i) => `${code} ${pct(p.probs?.[i] ?? 0)}`).join('   ')}
+            </span>
+          ) : null}
+          <span>Status: {STATUS[debug.status]}</span>
+          {debug.reason ? <span>Why: {REASON[debug.reason]}</span> : null}
+          {p ? (
+            <span>
+              Motion {p.motion.toFixed(2)} · persons {p.persons} · joints {pct(p.minJointFraction)} · mirror {p.mirrorCheck}
+            </span>
+          ) : (
+            <span>No window received yet</span>
+          )}
+          <span>
+            Window {p ? `${p.windowSeconds} s #${p.seq}` : '—'} · age {debug.ageMs === null ? '—' : `${(debug.ageMs / 1000).toFixed(1)} s`}{' '}
+            · streak {debug.streakWindows} · reminders {debug.reminders}
+          </span>
+        </>
       ) : null}
-      <span>Status: {STATUS[debug.status]}</span>
-      {debug.reason ? <span>Why: {REASON[debug.reason]}</span> : null}
-      {p ? (
-        <span>
-          Motion {p.motion.toFixed(2)} · persons {p.persons} · joints {pct(p.minJointFraction)} · mirror {p.mirrorCheck}
-        </span>
-      ) : (
-        <span>No window received yet</span>
-      )}
-      <span>
-        Window {p ? `${p.windowSeconds} s #${p.seq}` : '—'} · age {debug.ageMs === null ? '—' : `${(debug.ageMs / 1000).toFixed(1)} s`}{' '}
-        · streak {debug.streakWindows} · reminders {debug.reminders}
-      </span>
+      {reps ? (
+        <>
+          <strong>Repetitions · {reps.code} {NAMES[reps.code] ?? ''}{reps.limit?.experimental ? ' (experimental)' : ''}</strong>
+          <span className="monitor-debug-big">
+            Signal {reps.signal === null ? '—' : reps.signal.toFixed(reps.limit?.unit === 'deg' ? 1 : 2)} · {reps.phase ?? '—'}
+          </span>
+          <span>{reps.limit ? thresholdText(reps.limit) : 'no thresholds received'}</span>
+          <span>
+            Counter {reps.counter ?? '—'} · this set +{reps.thisSet ?? '—'} · source {cameraSource}
+          </span>
+        </>
+      ) : null}
     </aside>,
     document.body,
   );

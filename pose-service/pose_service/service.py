@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 from .feed import Predictor
 from .mirror import MirrorCheck
+from .reps import RepCounters
 from .server import LatestMessage
 from .sources import PoseSource
 from .window import WindowBuffer
@@ -17,8 +18,10 @@ log = logging.getLogger("mira.pose")
 
 class Pipeline:
     def __init__(self, source: PoseSource, buffer: WindowBuffer, predictor: Predictor, latest: LatestMessage,
-                 mirror: MirrorCheck, on_error: Callable[[str], None] | None = None):
+                 mirror: MirrorCheck, on_error: Callable[[str], None] | None = None,
+                 reps: RepCounters | None = None):
         self.source = source
+        self.reps = reps  # repetition counters, updated on every frame (optional)
         self.on_error = on_error  # called once if the source fails or ends
         self.buffer = buffer
         self.predictor = predictor
@@ -48,6 +51,9 @@ class Pipeline:
             self.mirror.observe(frame)
             if self.mirror.state != before:
                 log.warning(self.mirror.describe())
+            if self.reps is not None:
+                self.reps.observe(frame)
+                self.latest.set_reps(self.reps.snapshot())
             window = self.buffer.add(frame)
             if window is not None:
                 self.latest.set(self.predictor.message(window, self.mirror.state))

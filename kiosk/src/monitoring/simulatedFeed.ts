@@ -63,6 +63,7 @@ export class SimulatedFeed implements PredictionFeed {
       minJointFraction: 1,
       motion: MOVING,
       mirrorCheck: 'passed' as const,
+      reps: null,
     };
     switch (scenario) {
       case 'correct':

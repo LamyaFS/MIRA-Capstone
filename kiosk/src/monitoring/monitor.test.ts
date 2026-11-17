@@ -21,7 +21,7 @@ const window = (seq: number, code: string, confidence = 0.97, extra: Partial<Pre
   const rest = (1 - confidence) / 4;
   const probs = ['E1', 'E2', 'E3', 'E4', 'E5'].map((c) => (c === code ? confidence : rest));
   return {
-    seq, windowSeconds: 4, probs, visible: true, persons: 1, minJointFraction: 1, motion: 0.5, mirrorCheck: 'passed', ...extra,
+    seq, windowSeconds: 4, probs, visible: true, persons: 1, minJointFraction: 1, motion: 0.5, mirrorCheck: 'passed', reps: null, ...extra,
   };
 };
 
@@ -80,7 +80,7 @@ test('contract v1 is parsed strictly; probabilities may be null when not visible
   };
   assert.deepEqual(parsePrediction(message), {
     seq: 7, windowSeconds: 3, probs: [0.1, 0.1, 0.6, 0.1, 0.1], visible: true, persons: 1, minJointFraction: 0.9,
-    motion: 0.3, mirrorCheck: 'passed',
+    motion: 0.3, mirrorCheck: 'passed', reps: null,
   });
   // Missing / unknown mirrorCheck = pending; missing motion = 0 (gated as not moving).
   const { mirrorCheck: _m, motion: _o, ...older } = message;
@@ -284,7 +284,7 @@ test('wiring: live exercise screen only; flag off means nothing runs', () => {
   assert.match(screens, /<MonitorNotice text=\{monitor\.notice\} \/>/);
   assert.match(screens, /import\.meta\.env\.DEV && monitor\.simulation \?/);
   // The debug overlay is behind a build-time flag check (left out of builds without it).
-  assert.match(screens, /import\.meta\.env\.VITE_MIRA_MONITOR_DEBUG === 'true' && monitor\.debug \?/);
+  assert.match(screens, /import\.meta\.env\.VITE_MIRA_MONITOR_DEBUG === 'true' && \(monitor\.debug \|\| camera\.debug\) \?/);
   assert.equal(screens.match(/<MonitorDebugOverlay /g)?.length, 1);
   const hook = source('useActivityMonitor.ts');
   assert.match(hook, /if \(!config\.enabled \|\| !feed\) return;/, 'no polling when disabled');

@@ -9,6 +9,8 @@ export const DEFAULT_FEED_URL = 'http://127.0.0.1:8766';
 export interface MonitorConfig {
   enabled: boolean;
   simulated: boolean; // development builds only
+  repCounting: boolean; // camera repetition counting (VITE_MIRA_REP_COUNTING_ENABLED)
+  spokenCount: boolean; // say "one, two, three..." for camera-counted repetitions
   debug: boolean; // TESTING ONLY: on-screen overlay with the live predictions (any build)
   feedUrl: string;
   minConfidence: number;
@@ -25,6 +27,8 @@ export interface MonitorEnv {
   production: boolean;
   enabled?: string;
   simulated?: string;
+  repCounting?: string;
+  spokenCount?: string;
   debug?: string;
   url?: string;
   minConfidence?: string;
@@ -48,6 +52,9 @@ export function readMonitorConfig(env: MonitorEnv): MonitorConfig {
   return {
     enabled: env.enabled === 'true',
     simulated: !env.production && env.simulated === 'true',
+    // Independent of `enabled` (the wrong-exercise reminder): both read the same local feed.
+    repCounting: env.repCounting === 'true',
+    spokenCount: env.repCounting === 'true' && env.spokenCount === 'true',
     debug: env.debug === 'true',
     feedUrl: env.url && isLoopbackUrl(env.url) ? env.url.replace(/\/+$/, '') : DEFAULT_FEED_URL,
     // 0.95: from the KIMORE window evaluation (fewest false reminders).

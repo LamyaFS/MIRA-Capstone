@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .kinect_yolo import CameraSettings
+from .reps import DEFAULT_RULES, EXERCISES, MODES_TWO_SIDED, RepRule
 
 
 class ConfigError(Exception):
@@ -32,6 +33,7 @@ class Config:
     flip_x: bool = False
     mirror_hold_seconds: float = 1.0
     camera: CameraSettings = field(default_factory=CameraSettings)  # [camera], kinect_yolo only
+    reps: dict[str, RepRule] = field(default_factory=lambda: dict(DEFAULT_RULES))  # [reps.E1] ... [reps.E5]
 
     def validate(self) -> "Config":
         # Loopback only: refuse to start on any other address.
@@ -60,6 +62,13 @@ class Config:
             raise ConfigError("min_joint_fraction must be in (0, 1]")
         if not (0.3 <= self.mirror_hold_seconds <= 5):
             raise ConfigError("mirror_hold_seconds must be 0.3-5")
+        if set(self.reps) != set(EXERCISES):
+            raise ConfigError("reps must define E1-E5")
+        for code, rule in self.reps.items():
+            try:
+                rule.validate(code)
+            except ValueError as error:
+                raise ConfigError(f"[reps.{code}] {error}") from error
         return self
 
 
@@ -102,6 +111,36 @@ def _camera(parser: configparser.ConfigParser) -> CameraSettings:
     )
 
 
+def _reps(parser: configparser.ConfigParser) -> dict[str, RepRule]:
+    """[reps.E1] ... [reps.E5]: thresholds per exercise. E1 is always 'up' and E5
+    always 'down'; E2-E4 may choose 'cycle' (left + right = 1, default) or 'side'."""
+    rules = dict(DEFAULT_RULES)
+    for code in EXERCISES:
+        name = f"reps.{code}"
+        if not parser.has_section(name):
+            continue
+        sec, base = parser[name], DEFAULT_RULES[code]
+        unknown = set(sec) - {"mode", "enter", "exit", "min_rep_seconds", "max_rep_seconds", "baseline_seconds"}
+        if unknown:
+            raise ConfigError(f"[{name}] unknown keys: {', '.join(sorted(unknown))}")
+        mode = sec.get("mode", base.mode).strip()
+        if base.mode in MODES_TWO_SIDED and mode not in MODES_TWO_SIDED:
+            raise ConfigError(f"[{name}] mode must be cycle or side")
+        if base.mode not in MODES_TWO_SIDED and mode != base.mode:
+            raise ConfigError(f"[{name}] mode is fixed to {base.mode}")
+        rules[code] = RepRule(
+            mode=mode,
+            enter=float(sec.get("enter", base.enter)),
+            exit=float(sec.get("exit", base.exit)),
+            min_rep_seconds=float(sec.get("min_rep_seconds", base.min_rep_seconds)),
+            max_rep_seconds=float(sec.get("max_rep_seconds", base.max_rep_seconds)),
+            unit=base.unit,
+            experimental=base.experimental,
+            baseline_seconds=float(sec.get("baseline_seconds", base.baseline_seconds)),
+        )
+    return rules
+
+
 def load_config(path: str) -> Config:
     parser = configparser.ConfigParser(interpolation=None)
     if not Path(path).is_file():
@@ -125,6 +164,7 @@ def load_config(path: str) -> Config:
             flip_x=parser.getboolean("service", "flip_x", fallback=d.flip_x) if parser.has_section("service") else d.flip_x,
             mirror_hold_seconds=float(section.get("mirror_hold_seconds", d.mirror_hold_seconds)),
             camera=_camera(parser),
+            reps=_reps(parser),
         ).validate()
     except ValueError as error:
         raise ConfigError(f"invalid value: {error}") from error

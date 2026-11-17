@@ -7,6 +7,8 @@ export function monitorConfig(): MonitorConfig {
     production: import.meta.env.PROD,
     enabled: import.meta.env.VITE_MIRA_MONITOR_ENABLED,
     simulated: import.meta.env.VITE_MIRA_MONITOR_SIMULATED,
+    repCounting: import.meta.env.VITE_MIRA_REP_COUNTING_ENABLED,
+    spokenCount: import.meta.env.VITE_MIRA_REP_SPOKEN_COUNT,
     debug: import.meta.env.VITE_MIRA_MONITOR_DEBUG,
     url: import.meta.env.VITE_MIRA_MONITOR_URL,
     minConfidence: import.meta.env.VITE_MIRA_MONITOR_MIN_CONFIDENCE,
