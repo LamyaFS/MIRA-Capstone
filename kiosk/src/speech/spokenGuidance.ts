@@ -5,6 +5,9 @@
 // CONTENT SAFETY: the spoken text is assembled ONLY from existing data — the
 // exercise name, the prescribed sets/repetitions and the stored exercise
 // instructions, word for word. Nothing is added, rephrased or translated.
+// The one other caller, the activity monitor (monitoring/engine.ts), speaks a
+// single fixed sentence plus the stored exercise name:
+// "Please follow the exercise on the screen: <name>."
 // PRIVACY: only on-device voices (SpeechSynthesisVoice.localService) are ever
 // used. Some browsers also offer network voices (e.g. Chrome's "Google …"
 // voices) that send text to a server; those are never selected. If no
