@@ -19,19 +19,29 @@ from .config import Config
 
 
 class LatestMessage:
-    """Thread-safe holder for the newest feed message."""
+    """Thread-safe holder for the newest feed message. The window prediction
+    changes once per stride; the repetition counters (`reps`) change on every
+    camera frame and are merged in when the message is read, so counts are
+    always current."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._message: dict | None = None
+        self._reps: dict | None = None
 
     def set(self, message: dict) -> None:
         with self._lock:
             self._message = message
 
+    def set_reps(self, reps: dict) -> None:
+        with self._lock:
+            self._reps = reps
+
     def get(self) -> dict | None:
         with self._lock:
-            return self._message
+            if self._message is None:
+                return None
+            return {**self._message, "reps": self._reps} if self._reps is not None else self._message
 
 
 class FeedServer(ThreadingHTTPServer):

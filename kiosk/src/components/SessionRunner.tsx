@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { adminAllowedDuring } from '../admin/visibility';
 
-import { CURRENT_PROGRESS_SOURCE } from '../execution/exerciseProgress';
+import { CURRENT_PROGRESS_SOURCE, type ProgressSource } from '../execution/exerciseProgress';
 import { confirmedResult, type RecordedResult } from '../execution/exerciseResults';
 import { afterSkip, currentExercise, isLastOpen, isOpen, nextStep, withStatus } from '../execution/sessionFlow';
 import { dose, exerciseTitle, formatLongDate } from '../lib/format';
@@ -140,7 +140,10 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
 
   // complete_exercise, then the results screen. The results screen only opens
   // once the server has confirmed; its Continue never re-sends this call.
-  async function complete(values: { setsCompleted: number; repetitionsCompleted: number }) {
+  async function complete(
+    values: { setsCompleted: number; repetitionsCompleted: number },
+    source: ProgressSource = CURRENT_PROGRESS_SOURCE,
+  ) {
     if (!current || phase.kind !== 'exercise') return;
     const exercise = current;
     const response = await send({
@@ -150,7 +153,7 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
       ...values,
     });
     if (!response) return; // refused (error shown on the exercise screen) or duplicate
-    const result = confirmedResult(exercise, values, response, CURRENT_PROGRESS_SOURCE);
+    const result = confirmedResult(exercise, values, response, source);
     if (result) setResults((known) => ({ ...known, [exercise.sequenceNumber]: result }));
     setExercises((list) => withStatus(list, exercise.sequenceNumber, 'completed'));
     setPhase({ kind: 'result', exercise: { ...exercise, status: 'completed' }, index: position, result });
@@ -228,7 +231,7 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
         index={position}
         total={total}
         error={error}
-        onComplete={(values) => void complete(values)}
+        onComplete={(values, source) => void complete(values, source)}
         {...secondary}
       />
     );

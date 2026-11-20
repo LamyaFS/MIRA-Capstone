@@ -64,6 +64,7 @@ configured kiosk origin; the `Host` must be the loopback address. Read-only.
 | `visibility.visible` | The service's own gate: exactly one person and every joint seen often enough. |
 | `motion` | Mean joint speed in torso lengths per second (how much the person moves). |
 | `mirrorCheck` | `pending`, `passed` or `failed` (see Mirror check). The kiosk acts on predictions only when `passed`. Missing = `pending`. |
+| `reps` | Running repetition counters per exercise (counts, signals, phases, limits, epoch), updated on every frame. Numbers only. See `docs/rep-counting.md`. |
 
 **Never sent:** coordinates, images, video or any identity. Nothing is stored by default.
 
@@ -116,6 +117,8 @@ walking into position.
 | `VITE_MIRA_MONITOR_URL` | `http://127.0.0.1:8766` | Feed address; loopback only. |
 | `VITE_MIRA_MONITOR_SIMULATED` | `false` | Development builds only: simulated feed and scenario panel. |
 | `VITE_MIRA_MONITOR_DEBUG` | `false` | **Testing only** (works in production builds, so never for patients): overlay on the live exercise screen with the model's label, confidence, motion, visibility and why a window does not count. |
+| `VITE_MIRA_REP_COUNTING_ENABLED` | `false` | Camera repetition counting (docs/rep-counting.md); manual taps stay as fallback and corrections. |
+| `VITE_MIRA_REP_SPOKEN_COUNT` | `false` | Speak camera-counted repetitions ("one, two…"); needs the line above. |
 | `VITE_MIRA_MONITOR_MIN_CONFIDENCE` | `0.95` | Top probability needed for a window to count. |
 | `VITE_MIRA_MONITOR_MISMATCH_SECONDS` | `5` | Consecutive mismatch time before a reminder. |
 | `VITE_MIRA_MONITOR_MIN_MISMATCH_WINDOWS` | `3` | And at least this many mismatching windows. |

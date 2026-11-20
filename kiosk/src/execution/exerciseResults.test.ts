@@ -206,7 +206,8 @@ test('no screen invents scores, tracking results or posture corrections', () => 
 });
 
 test('manual counts are labelled on the live and results screens', () => {
-  assert.match(code('../components/ExerciseScreens.tsx'), /<SourceTag \/>/);
+  // The live screen shows the actual source: manual, or camera (corrected) when camera counting is on.
+  assert.match(code('../components/ExerciseScreens.tsx'), /<SourceTag source=\{liveSource\} \/>/);
   assert.match(code('../components/ExerciseResultScreen.tsx'), /<SourceTag source=\{result\.source\} \/>/);
   assert.match(code('../components/ExerciseScreens.tsx'), /<MovementQualityCard variant="live" \/>/);
   assert.match(code('../components/ExerciseResultScreen.tsx'), /<MovementQualityCard variant="result" \/>/);

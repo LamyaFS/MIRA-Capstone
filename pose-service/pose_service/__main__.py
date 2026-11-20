@@ -15,6 +15,7 @@ from .config import ConfigError, load_config
 from .feed import Predictor
 from .kinect_yolo import KinectYoloSource
 from .mirror import MirrorCheck
+from .reps import RepCounters
 from .model import ModelError, load_model
 from .server import FeedServer, LatestMessage
 from .service import Pipeline
@@ -61,8 +62,9 @@ def main(argv: list[str] | None = None) -> int:
                 "fps": stats.get("fps"), "inferMs": stats.get("inferMs")}
 
     server = FeedServer(config, latest, health)
+    reps = RepCounters(config.reps, flip_x=config.flip_x)
     pipeline = Pipeline(source, buffer, Predictor(model, config.window_seconds, config.flip_x), latest, mirror,
-                        on_error)
+                        on_error, reps)
     pipeline.start()
     log.info("prediction feed on %s:%d (source %s)", config.listen_host, config.listen_port, source.name)
     log.warning(mirror.describe())  # the kiosk ignores predictions until this passes
