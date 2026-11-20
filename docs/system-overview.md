@@ -1,9 +1,7 @@
 # MIRA system overview
 
-*How the system works today, based on the code on `main`, `mira-phase-3a`,
-`feat/robot-link` and `feat/activity-monitor` (17 Nov 2026).*
-
-The branches form one straight line, each building on the previous one:
+*How the system works today, based on the code on `release/presentation`
+(20 Nov 2026), which merges every feature branch below.*
 
 | Branch | Adds |
 |---|---|
@@ -11,6 +9,10 @@ The branches form one straight line, each building on the previous one:
 | `mira-phase-3a` | Prescriptions, sessions, the kiosk app, 6-digit code pairing, Wi-Fi settings + Jetson network agent |
 | `feat/robot-link` | QR robot linking, "MIRA is ready" home, linked session start, Expo SDK 58 |
 | `feat/activity-monitor` | Live exercise recognition: pose service (Jetson), kiosk reminder banner and voice |
+| `feat/rep-counting` | Rule-based camera repetition counting, with corrections and an optional spoken count |
+| `feat/scoring` | Per-set movement-quality score (AI estimate) for the therapist, from the KIMORE scoring models |
+| `feat/prescription-dose` | Therapist-set dose per exercise: sets 1–5, reps 1–30, rest 0–180 s; rest timer on the robot |
+| `release/presentation` | All of the above merged, with the live exercise screen combined |
 
 Anything the code cannot show (what is deployed, what was tested live) is
 marked **(records)** when it comes from test records or **(unverified)** when it
@@ -115,7 +117,11 @@ exercise plan for that session (`get_my_active_kiosk_session`).
    **`manage-prescription`** with `create`, `replace` or `deactivate`. This runs
    `create_prescription`, `replace_prescription` or `deactivate_prescription`.
    - Editing never changes a row in place: it deactivates the old prescription and creates a new one, so history is kept.
-   - Each prescription has sets, repetitions, frequency and instructions.
+   - Each prescription has **sets (1–5), repetitions per set (1–30), rest between
+     sets (0–180 s)** and instructions. New prescriptions start from the Standard
+     preset (2 × 10, 30 s); Gentle and Progressing are also offered.
+   - The old free-text frequency is retired (kept as history only).
+   - See `docs/prescription-dose.md`.
 4. **Patient onboarding** (`mobile/app/(auth)/…`):
    1. log in with the temporary password;
    2. **verify email**;
@@ -164,9 +170,16 @@ exercise plan for that session (`get_my_active_kiosk_session`).
    - completing an exercise needs **at least one completed set** (otherwise skip it);
    - the session can be completed only when every exercise is completed or skipped;
    - repeating an action is safe (`already: true`).
-4. **Counting is manual:** the patient or helper taps **+ Repetition** and
-   **Complete Set** (`CURRENT_PROGRESS_SOURCE = 'manual-development'`).
-   The camera does **not** count repetitions.
+4. **Counting:**
+   - **By hand** by default: the patient or a helper taps **+ Repetition** and **Complete Set**.
+   - **By the camera** when `VITE_MIRA_REP_COUNTING_ENABLED` is on (`docs/rep-counting.md`),
+     with −1 / +1 corrections, and back to manual counting when the camera can't count.
+   - **Complete Set** is always a tap.
+   - **After each set except the last,** a **rest countdown** with the therapist's
+     rest time and **Skip rest**. MIRA says "Rest for 30 seconds", then "Next set".
+   - **During the rest,** nothing is counted and the wrong-exercise reminder is paused.
+   - **Scoring:** with `VITE_MIRA_SCORING_ENABLED`, each finished set is scored in the
+     background for the therapist (`docs/scoring.md`).
 5. **Skip:** skipping the last open exercise returns to the overview, which
    offers **Finish Session**. It no longer completes the session automatically.
 6. **Finish Session** → `complete_session` → summary → **Finish**. The robot then
@@ -244,11 +257,12 @@ changes counts, results or the session.
 | `profiles` | One row per account: role, name, onboarding state |
 | `patients`, `therapists`, `therapist_patients` | People and their relationships; at most one active relationship per pair |
 | `exercises` | The catalogue: E1 Arm Lift, E2 Lateral Trunk Tilt, E3 Trunk Rotation, E4 Pelvic Rotation, E5 Squat |
-| `assignments` | Prescriptions (sets, repetitions, frequency, instructions); replaced, never edited in place |
+| `assignments` | Prescriptions (sets, repetitions, rest between sets, instructions; frequency is history only); replaced, never edited in place |
 | `devices` | Robots (`device_code`, name, active), each with its own kiosk account |
 | `rehab_sessions` | Sessions: `pending → active → completed`, or `cancelled` |
-| `session_exercises` | Snapshot of the plan per session, with status and saved sets and repetitions |
-| `scores`, `feedback` | For AI results; **nothing writes to them yet** |
+| `session_exercises` | Snapshot of the plan per session (sets, reps, rest), with status and saved sets and repetitions |
+| `set_scores` | **AI estimate per set** (PO / CF / TS, or why it wasn't scored). Written only by the robot for its own session; read only by the patient's therapists. |
+| `scores`, `feedback` | Older AI tables; **nothing writes to them** |
 | `therapist_notes` | Private therapist notes |
 | `session_pairings`, `pairing_attempts` | 6-digit codes (HMAC only) and rate limiting |
 | `device_patient_links` | Robot ↔ patient links, with history |
@@ -299,9 +313,10 @@ See `docs/security.md` and `docs/privacy.md` for details.
 
 ## 6. Status
 
-The "Built" column is from the code. The other columns come from test records
-**(records)**, except where they were checked against the hosted database on
-17 Nov 2026 **(checked)**.
+The "Built" column is from the code on `release/presentation`. The other columns
+come from test records **(records)**, except where they were checked against the
+hosted database on 17 Nov 2026 **(checked)**. "Tested locally" for the new
+features means every suite passed on `release/presentation` (20 Nov 2026).
 
 | Feature | Built | Tested locally | On hosted Supabase | Tested live |
 |---|---|---|---|---|
@@ -315,9 +330,12 @@ The "Built" column is from the code. The other columns come from test records
 | Wi-Fi settings + network agent | ✅ | ✅ unit tests (records) | n/a | **(unverified)**: installed on the Jetson? |
 | Live exercise recognition (pose service + kiosk reminder) | ✅ behind a flag, off | ✅ unit tests; KIMORE offline evaluation (records) | n/a (on the robot) | ❌ **not tested on the Jetson** |
 | Kinect + YOLO camera source | ✅ | ✅ tests without hardware only | n/a | ❌ not run on hardware |
+| Camera repetition counting | ✅ behind a flag, off | ✅ synthetic tests; KIMORE threshold/sanity analysis (no rep labels in KIMORE) | n/a (on the robot) | ❌ labelled Jetson test pending |
+| Therapist-set dose + rest timer | ✅ | ✅ pgTAP, integration, kiosk, mobile | ❌ **migration + `manage-prescription` pending** | ❌ |
+| Movement-quality score per set (AI estimate) | ✅ behind a flag, off | ✅ incl. the real models; pipeline matches the notebook on 74 KIMORE recordings | ❌ **migration + `kiosk-session` pending** | ❌ Jetson test pending |
 | Session schedule + robot arrival flow | ❌ **planned** (approved plan, phases 1–4 first) | — | — | — |
 | ROS2 bridge (go to patient, return to dock) | ❌ **planned** | — | — | — |
-| AI scoring / feedback | ❌ tables only | — | — | — |
+| 6-digit code removal | ❌ **not started** (after a full QR session passes live) | — | — | — |
 
 ---
 
@@ -332,7 +350,10 @@ The "Built" column is from the code. The other columns come from test records
 2. **No "rest" class.** Standing still is still classified as one of E1–E5. The
    movement gate (0.15) reduces false reminders but hasn't been calibrated on real patients.
 3. **E1 (Arm Lift) is weak on short windows** (17%; mostly mistaken for E2).
-4. **Repetitions are counted by hand.** There is no automatic counting or scoring yet.
+4. **Camera counting and scoring are untested on the Jetson.** KIMORE has no
+   repetition labels, and the scoring models were trained on every KIMORE subject.
+   The only accuracy figures to quote are the 5-fold scoring results (MAE 4.3–5.5 / 50,
+   R² 0.43–0.65); counting accuracy comes from the labelled Jetson test.
 5. **The 6-digit code fallback is still present.** The plan is to remove it after the QR live test passes.
 6. **The QR flow isn't fully tested live.** Session, Finish and Unlink are still to do.
 7. **One session per day** is a fixed rule until the planned schedule replaces it.
@@ -356,6 +377,10 @@ The "Built" column is from the code. The other columns come from test records
 | Kiosk backend calls | `kiosk/src/services/kiosk.ts` (the only file that calls Supabase) |
 | Wi-Fi | `jetson/network-agent/` (README has the API and security model); `kiosk/src/network/`; `kiosk/src/components/WifiSettings.tsx` |
 | Live recognition | `pose-service/` (README); `kiosk/src/monitoring/`; `docs/activity-monitor.md` |
+| Repetition counting | `pose-service/pose_service/reps.py`; `kiosk/src/monitoring/cameraReps.ts`, `useCameraReps.ts`; `docs/rep-counting.md` |
+| Scoring per set | `pose-service/pose_service/scoring.py`; `supabase/migrations/20261120120000_set_scores.sql`; `kiosk/src/monitoring/setScoring.ts`; `mobile/src/components/therapist/SetScoresList.tsx`; `docs/scoring.md` |
+| Dose and rest | `supabase/migrations/20261117120000_prescription_dose.sql`; `mobile/app/therapist/prescription-editor.tsx`; `kiosk/src/execution/restBetweenSets.ts`; `docs/prescription-dose.md` |
+| Live exercise screen (combined) | `kiosk/src/components/ExerciseScreens.tsx` (`ExecuteScreen`); `kiosk/src/execution/liveCues.ts` |
 | Speech | `kiosk/src/speech/spokenGuidance.ts` |
 | Security and privacy | `docs/security.md`, `docs/privacy.md` |
 | Live test checklists | `docs/kiosk-live-test-checklist.md`, `docs/mobile-live-test-checklist.md` |
