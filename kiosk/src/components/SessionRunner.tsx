@@ -17,7 +17,9 @@ import { CURRENT_PROGRESS_SOURCE, type ProgressSource } from '../execution/exerc
 import { confirmedResult, type RecordedResult } from '../execution/exerciseResults';
 import { afterSkip, currentExercise, isLastOpen, isOpen, nextStep, withStatus } from '../execution/sessionFlow';
 import { dose, exerciseTitle, formatLongDate } from '../lib/format';
-import { updateSession } from '../services/kiosk';
+import { monitorConfig } from '../monitoring/env';
+import { scoreSet, type SetScoreResult } from '../monitoring/setScoring';
+import { recordSetScore, updateSession } from '../services/kiosk';
 import type { KioskSession, KioskSessionExercise, SessionUpdateRequest, SessionUpdateResult } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Countdown } from './Countdown';
@@ -67,6 +69,25 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
   // Results confirmed by the server in this kiosk run, by sequence number.
   const [results, setResults] = useState<Record<number, RecordedResult>>({});
   const inFlight = useRef(false); // one request at a time
+
+  // Movement-quality scoring per set (AI estimate, for the therapist only).
+  // Runs in the background after each Complete Set: never awaited by the
+  // session flow, never shown to the patient, and any failure is ignored.
+  const [scoringConfig] = useState(() => monitorConfig());
+  const scoringEnabled = scoringConfig.scoring;
+  const [lastSetScore, setLastSetScore] = useState<SetScoreResult | null>(null); // debug overlay only
+  const scoreInBackground = (exercise: KioskSessionExercise, setNumber: number, startMs: number, endMs: number) => {
+    const sessionId = session.sessionId;
+    void (async () => {
+      try {
+        const result = await scoreSet(scoringConfig.feedUrl, exercise, startMs, endMs);
+        setLastSetScore(result);
+        await recordSetScore(sessionId, exercise.sequenceNumber, setNumber, result);
+      } catch {
+        // Ignored: scoring must never affect the session.
+      }
+    })();
+  };
 
   const current = currentExercise(exercises);
   const total = exercises.length;
@@ -232,6 +253,8 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
         total={total}
         error={error}
         onComplete={(values, source) => void complete(values, source)}
+        onSetComplete={scoringEnabled ? (setNumber, startMs, endMs) => scoreInBackground(current, setNumber, startMs, endMs) : undefined}
+        lastSetScore={lastSetScore}
         {...secondary}
       />
     );

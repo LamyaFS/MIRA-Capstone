@@ -11,6 +11,7 @@
 import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 
 import { supabase } from '../lib/supabase';
+import type { SetScoreResult } from '../monitoring/setScoring';
 import { parseRobotState, type RobotState } from '../robot/robotState';
 import type {
   KioskSession,
@@ -211,4 +212,32 @@ export async function updateSession(request: SessionUpdateRequest): Promise<Sess
       totalExercises: optNum(data, 'total_exercises'),
     },
   };
+}
+
+// AI movement-quality result of one set, saved for the therapist (kiosk-session
+// record_set_score; the database accepts it only for this robot's own session).
+// Silent: returns false on any failure and never throws; nothing is shown.
+export async function recordSetScore(
+  sessionId: string,
+  sequenceNumber: number,
+  setNumber: number,
+  result: SetScoreResult,
+): Promise<boolean> {
+  const body: Record<string, unknown> = {
+    action: 'record_set_score',
+    session_id: sessionId,
+    sequence_number: sequenceNumber,
+    set_number: setNumber,
+    scored: result.scored,
+  };
+  if (result.scored) {
+    Object.assign(body, { po: result.po, cf: result.cf, chunks: result.chunks, long_set: result.longSet, model_sha256: result.modelSha256 });
+  } else {
+    body.reason = result.reason;
+  }
+  try {
+    return (await invoke('kiosk-session', body)).ok;
+  } catch {
+    return false;
+  }
 }

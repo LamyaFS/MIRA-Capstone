@@ -284,7 +284,7 @@ test('wiring: live exercise screen only; flag off means nothing runs', () => {
   assert.match(screens, /<MonitorNotice text=\{monitor\.notice\} \/>/);
   assert.match(screens, /import\.meta\.env\.DEV && monitor\.simulation \?/);
   // The debug overlay is behind a build-time flag check (left out of builds without it).
-  assert.match(screens, /import\.meta\.env\.VITE_MIRA_MONITOR_DEBUG === 'true' && \(monitor\.debug \|\| camera\.debug\) \?/);
+  assert.match(screens, /import\.meta\.env\.VITE_MIRA_MONITOR_DEBUG === 'true' && \(monitor\.debug \|\| camera\.debug \|\| lastSetScore\) \?/);
   assert.equal(screens.match(/<MonitorDebugOverlay /g)?.length, 1);
   const hook = source('useActivityMonitor.ts');
   assert.match(hook, /if \(!config\.enabled \|\| !feed\) return;/, 'no polling when disabled');

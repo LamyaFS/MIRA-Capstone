@@ -16,6 +16,7 @@ import { completionValues, prescribedTotalRepetitions } from '../execution/exerc
 import { dose, exerciseTitle } from '../lib/format';
 import { instructionSteps } from '../lib/videoMedia';
 import { SET_COMPLETE_TEXT, spokenNumber } from '../monitoring/cameraReps';
+import type { SetScoreResult } from '../monitoring/setScoring';
 import { useActivityMonitor } from '../monitoring/useActivityMonitor';
 import { useCameraReps } from '../monitoring/useCameraReps';
 import type { KioskSessionExercise } from '../types';
@@ -230,11 +231,26 @@ function DevProgressControls({
 interface ExecuteProps extends Position, SecondaryActions {
   exercise: KioskSessionExercise;
   error: string | null;
+  // Movement-quality scoring (VITE_MIRA_SCORING_ENABLED): called after each
+  // Complete Set with the set's time span; the runner scores it in the background.
+  onSetComplete?: (setNumber: number, startMs: number, endMs: number) => void;
+  lastSetScore?: SetScoreResult | null; // debug overlay only (testing)
   // `source` is shown on the results screen only; it is never sent to the server.
   onComplete: (values: { setsCompleted: number; repetitionsCompleted: number }, source: ProgressSource) => void;
 }
 
-export function ExecuteScreen({ exercise, index, total, busy, error, onComplete, onSkip, onEnd }: ExecuteProps) {
+export function ExecuteScreen({
+  exercise,
+  index,
+  total,
+  busy,
+  error,
+  onComplete,
+  onSkip,
+  onEnd,
+  onSetComplete,
+  lastSetScore = null,
+}: ExecuteProps) {
   const [progress, dispatch] = useReducer(
     progressReducer,
     initialProgress(exercise.prescribedSets, exercise.prescribedRepetitions),
@@ -287,10 +303,22 @@ export function ExecuteScreen({ exercise, index, total, busy, error, onComplete,
     cues.speak([SET_COMPLETE_TEXT]);
   }, [camera.enabled, done, reached, progress.currentSet, cues]);
 
+  // When the current set started (the live screen opens at the start of set 1).
+  const setStartRef = useRef(0);
+  useEffect(() => {
+    setStartRef.current = Date.now();
+  }, []);
+
   const handleEvent = (event: ProgressEvent) => {
     if (camera.enabled && (event.type === 'repetition' || event.type === 'repetition_undo')) setCorrected(true);
+    const accepted = progressReducer(progress, event) !== progress;
     dispatch(event);
-    if (event.type === 'set_complete') camera.rebaseline(); // the next set counts from now
+    if (event.type === 'set_complete' && accepted) {
+      const now = Date.now();
+      onSetComplete?.(progress.currentSet, setStartRef.current, now); // scored in the background
+      setStartRef.current = now;
+      camera.rebaseline(); // the next set counts from now
+    }
   };
   const countSource: ProgressSource = usedCamera ? (corrected ? 'camera-corrected' : 'camera') : 'manual-development';
   const liveSource: ProgressSource = camera.source === 'camera' ? (corrected ? 'camera-corrected' : 'camera') : countSource;
@@ -301,8 +329,8 @@ export function ExecuteScreen({ exercise, index, total, busy, error, onComplete,
       {import.meta.env.DEV && monitor.simulation ? (
         <MonitorDevPanel simulation={monitor.simulation} status={monitor.status} />
       ) : null}
-      {import.meta.env.VITE_MIRA_MONITOR_DEBUG === 'true' && (monitor.debug || camera.debug) ? (
-        <MonitorDebugOverlay debug={monitor.debug} reps={camera.debug} cameraSource={camera.source} />
+      {import.meta.env.VITE_MIRA_MONITOR_DEBUG === 'true' && (monitor.debug || camera.debug || lastSetScore) ? (
+        <MonitorDebugOverlay debug={monitor.debug} reps={camera.debug} cameraSource={camera.source} score={lastSetScore} />
       ) : null}
       <header className="exec-head">
         <p className="exercise-count">

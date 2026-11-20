@@ -39,6 +39,13 @@ while one person is visible). The counts are added to the feed as `reps`;
 thresholds per exercise in `config.ini` (`[reps.E1]` ... `[reps.E5]`).
 Details and the KIMORE threshold analysis: `docs/rep-counting.md`.
 
+### Movement-quality scoring (per set)
+
+`pose_service/scoring.py` scores one set with the KIMORE scoring models (five
+pinned TorchScript ensembles, `[scoring]` in `config.ini`, off by default):
+`GET /v1/score/<E1..E5>/<from>/<to>`. Frames are kept in memory for 200 s only.
+Details, accuracy and limits: `docs/scoring.md`.
+
 ## Setup (Windows laptop, CPU only)
 
 ```

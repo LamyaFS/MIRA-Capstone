@@ -1,4 +1,5 @@
-"""Local read-only prediction feed: GET /v1/health and GET /v1/prediction.
+"""Local read-only feed: GET /v1/health, GET /v1/prediction and
+GET /v1/score/<E1..E5>/<from>/<to> (score one set; service times in seconds).
 
 Request checks (same approach as the network agent):
 1. The Host header must be the loopback address and port we listen on.
@@ -11,11 +12,16 @@ Request checks (same approach as the network agent):
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .config import Config
+
+
+# /v1/score/E5/123.40/158.90: exercise, set start and end in service seconds.
+SCORE_PATH = re.compile(r"/v1/score/(E[1-5])/(\d{1,7}(?:\.\d{1,3})?)/(\d{1,7}(?:\.\d{1,3})?)")
 
 
 class LatestMessage:
@@ -48,10 +54,12 @@ class FeedServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, config: Config, latest: LatestMessage, health: Callable[[], dict], port: int | None = None):
+    def __init__(self, config: Config, latest: LatestMessage, health: Callable[[], dict], port: int | None = None,
+                 scorer=None):
         self.config = config
         self.latest = latest
         self.health = health
+        self.scorer = scorer  # scoring.SetScorer or None (scoring off)
         super().__init__((config.listen_host, config.listen_port if port is None else port), FeedHandler)
         bound = self.server_address[1]
         self.allowed_hosts = {f"127.0.0.1:{bound}", f"localhost:{bound}"}
@@ -93,7 +101,25 @@ class FeedHandler(BaseHTTPRequestHandler):
         if self.path == "/v1/prediction":
             message = self.server.latest.get()
             return self._reply(200, message) if message is not None else self._reply(204, None)
+        score = SCORE_PATH.fullmatch(self.path)
+        if score:
+            return self._score(score.group(1), float(score.group(2)), float(score.group(3)))
+        if self.path.startswith("/v1/score/"):
+            return self._reply(400, {"code": "invalid_request"})
         return self._reply(404, {"code": "not_found"})
+
+    def _score(self, code: str, t_from: float, t_to: float) -> None:
+        scorer = self.server.scorer
+        if scorer is None:
+            return self._reply(200, {"v": 1, "exercise": code, "scored": False, "reason": "unavailable"})
+        if t_to <= t_from:
+            return self._reply(400, {"code": "invalid_request"})
+        if not scorer.lock.acquire(blocking=False):
+            return self._reply(429, {"code": "busy"})  # one set at a time
+        try:
+            return self._reply(200, scorer.score(code, t_from, t_to))
+        finally:
+            scorer.lock.release()
 
     def do_POST(self) -> None:
         self._reply(405, {"code": "method_not_allowed"})

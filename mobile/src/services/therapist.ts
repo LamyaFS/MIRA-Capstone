@@ -5,6 +5,7 @@
 // (insert own note / update own note text), exactly as RLS permits.
 
 import { asArray, asRecord, optString, reqOneOf, reqString } from '@/lib/parse';
+import { parseSetScore, type SetScore } from '@/lib/setScores';
 import { supabase } from '@/lib/supabase';
 import type {
   TherapistAssignment,
@@ -153,7 +154,21 @@ export function fetchTherapistSession(sessionId: string): Promise<TherapistSessi
     ]);
     if (result.error) throw result.error;
     if (!result.data) return null;
-    return parseTherapistSessions([result.data], nameMap(patients))[0] ?? null;
+    const session = parseTherapistSessions([result.data], nameMap(patients))[0] ?? null;
+    if (!session || session.exercises.length === 0) return session;
+    // AI movement-quality estimates per set (RLS: the patient's linked therapists only).
+    const scores = await supabase
+      .from('set_scores')
+      .select('session_exercise_id, set_number, scored, po_score, cf_score, total_score, chunks_scored, long_set, not_scored_reason')
+      .in('session_exercise_id', session.exercises.map((exercise) => exercise.id))
+      .order('set_number', { ascending: true });
+    if (scores.error) throw scores.error;
+    const bySet: Record<string, SetScore[]> = {};
+    for (const row of asArray(scores.data)) {
+      const score = parseSetScore(asRecord(row));
+      if (score) (bySet[score.sessionExerciseId] ??= []).push(score);
+    }
+    return { ...session, setScores: bySet };
   });
 }
 
