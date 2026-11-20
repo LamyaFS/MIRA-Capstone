@@ -107,9 +107,11 @@ test('static guard: the video component never autoplays and never touches sessio
 test('static guard: the detail screen still starts sessions only from its button', () => {
   const screen = readFileSync(join(MOBILE, 'app', 'patient', 'exercise', '[assignmentId].tsx'), 'utf8');
   assert.match(screen, /<ExerciseDemo code=\{exercise\.code\} name=\{exercise\.name\} \/>/, 'ExerciseDemo receives only code and name');
+  // One button: "Start on MIRA" with a linked robot, otherwise "Start Session".
   assert.match(
     screen,
-    /<PrimaryButton\s+label="Start Session"\s+onPress=\{\(\) => \{\s*speech\.stop\(\);[^}]*void session\.start\(\);\s*\}\}/,
-    'Start Session remains a separate button (it silences spoken guidance, then starts)',
+    /<PrimaryButton\s+label=\{linked \? 'Start on MIRA' : 'Start Session'\}\s+onPress=\{\(\) => \{\s*speech\.stop\(\);[^}]*void session\.start\(linked\);\s*\}\}/,
+    'the start button remains a separate button (it silences spoken guidance, then starts)',
   );
+  assert.equal(screen.match(/session\.start\(/g)?.length, 1, 'sessions start only from that button');
 });
