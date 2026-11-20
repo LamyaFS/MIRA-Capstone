@@ -189,6 +189,9 @@ class RepCounter:
         self.rule = rule
         self.gap_reset_seconds = gap_reset_seconds
         self.count = 0
+        # Service times (frame t) at which recent repetitions completed: used to
+        # split long sets into ~5-repetition chunks for scoring.
+        self.completed_at: deque[float] = deque(maxlen=256)
         self.value: float | None = None  # smoothed signal
         self.phase = "waiting"  # waiting | rest | active | gap
         self._raw: deque[float] = deque(maxlen=MEDIAN_FRAMES)
@@ -234,9 +237,10 @@ class RepCounter:
                 self._baseline.popleft()
             value -= statistics.median(v for _, v in self._baseline)
         self.value = value
-        if self.rule.mode in MODES_ONE_SIDED:
-            return self._one_sided(t, value)
-        return self._two_sided(t, value)
+        done = self._one_sided(t, value) if self.rule.mode in MODES_ONE_SIDED else self._two_sided(t, value)
+        if done:
+            self.completed_at.append(t)
+        return done
 
     def _one_sided(self, t: float, value: float) -> bool:
         sign = 1.0 if self.rule.mode == "up" else -1.0
@@ -319,6 +323,14 @@ class RepCounters:
         joints = {i: to_model_frame(p, self.flip_x) for i, p in frame.joints.items() if 5 <= i <= 16}
         for code, counter in self.counters.items():
             counter.update(frame.t, SIGNALS[code](joints) if usable else None, usable)
+
+    def completed_between(self, code: str, t_from: float, t_to: float) -> list[float]:
+        """Times of the repetitions of `code` completed in (t_from, t_to]."""
+        counter = self.counters.get(code)
+        if counter is None:
+            return []
+        times = list(counter.completed_at)  # copy first: the pipeline thread appends concurrently
+        return [t for t in times if t_from < t <= t_to]
 
     def snapshot(self) -> dict:
         """Feed field `reps`: numbers only (counts, smoothed signals, phases, limits)."""

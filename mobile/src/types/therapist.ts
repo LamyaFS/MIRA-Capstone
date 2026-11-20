@@ -1,3 +1,4 @@
+import type { SetScore } from '@/lib/setScores';
 // Therapist-app domain types. Internal UUIDs appear only as keys / route
 // parameters, never in visible UI. No email, Auth or onboarding security data.
 
@@ -24,6 +25,9 @@ export interface TherapistAssignment extends Assignment {
 export interface TherapistSession extends RehabSession {
   patientId: string;
   patientName: string | null; // resolved from get_my_active_patients()
+  // AI movement-quality estimates per set, by session exercise id (therapist only;
+  // loaded on the session detail screen).
+  setScores?: Record<string, SetScore[]>;
 }
 
 export interface TherapistNote {

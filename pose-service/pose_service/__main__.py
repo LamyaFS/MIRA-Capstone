@@ -16,6 +16,7 @@ from .feed import Predictor
 from .kinect_yolo import KinectYoloSource
 from .mirror import MirrorCheck
 from .reps import RepCounters
+from .scoring import FrameBuffer, SetScorer, activity_probabilities, load_scoring_models
 from .model import ModelError, load_model
 from .server import FeedServer, LatestMessage
 from .service import Pipeline
@@ -35,10 +36,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         model = load_model(config.model_path, config.model_sha256)
+        predictors = load_scoring_models(config.scoring) if config.scoring.enabled else None
     except (ConfigError, ModelError) as error:
         print(f"refusing to start: {error}", file=sys.stderr)
         return 2
     print(f"model OK (sha256 {model.sha256[:12]}...)")
+    print("scoring models OK (E1-E5, pinned SHA-256)" if predictors else "scoring off")
     if args.command == "check":
         return 0
 
@@ -59,12 +62,18 @@ def main(argv: list[str] | None = None) -> int:
         stats = getattr(source, "stats", {})
         return {"ok": not failure, "modelSha256": model.sha256, "source": source.name,
                 "mirrorCheck": mirror.state, "mirrorReason": mirror.reason,
-                "fps": stats.get("fps"), "inferMs": stats.get("inferMs")}
+                "fps": stats.get("fps"), "inferMs": stats.get("inferMs"),
+                "scoring": scorer is not None,
+                # Service time of the newest frame (seconds): the kiosk maps set start/end with it.
+                "frameTime": frames.latest_time() if frames is not None else None}
 
-    server = FeedServer(config, latest, health)
     reps = RepCounters(config.reps, flip_x=config.flip_x)
+    frames = FrameBuffer() if predictors else None
+    scorer = (SetScorer(frames, config.scoring, predictors, activity_probabilities(model), reps.completed_between,
+                        flip_x=config.flip_x) if frames is not None else None)
+    server = FeedServer(config, latest, health, scorer=scorer)
     pipeline = Pipeline(source, buffer, Predictor(model, config.window_seconds, config.flip_x), latest, mirror,
-                        on_error, reps)
+                        on_error, reps, frames)
     pipeline.start()
     log.info("prediction feed on %s:%d (source %s)", config.listen_host, config.listen_port, source.name)
     log.warning(mirror.describe())  # the kiosk ignores predictions until this passes

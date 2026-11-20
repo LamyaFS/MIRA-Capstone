@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .kinect_yolo import CameraSettings
 from .reps import DEFAULT_RULES, EXERCISES, MODES_TWO_SIDED, RepRule
+from .scoring import DEFAULT_SHA256, ScoringSettings
 
 
 class ConfigError(Exception):
@@ -34,6 +35,7 @@ class Config:
     mirror_hold_seconds: float = 1.0
     camera: CameraSettings = field(default_factory=CameraSettings)  # [camera], kinect_yolo only
     reps: dict[str, RepRule] = field(default_factory=lambda: dict(DEFAULT_RULES))  # [reps.E1] ... [reps.E5]
+    scoring: ScoringSettings = field(default_factory=ScoringSettings)  # [scoring]
 
     def validate(self) -> "Config":
         # Loopback only: refuse to start on any other address.
@@ -69,6 +71,12 @@ class Config:
                 rule.validate(code)
             except ValueError as error:
                 raise ConfigError(f"[reps.{code}] {error}") from error
+        if self.scoring.enabled:
+            if not (PurePosixPath(self.scoring.model_dir).is_absolute() or PureWindowsPath(self.scoring.model_dir).is_absolute()):
+                raise ConfigError("[scoring] model_dir must be an absolute path")
+            for code, digest in self.scoring.sha256.items():
+                if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                    raise ConfigError(f"[scoring] sha256_{code.lower()} must be 64 lowercase hex characters")
         return self
 
 
@@ -141,6 +149,21 @@ def _reps(parser: configparser.ConfigParser) -> dict[str, RepRule]:
     return rules
 
 
+def _scoring(parser: configparser.ConfigParser) -> ScoringSettings:
+    """[scoring]: off unless enabled = true. The model files and their pinned
+    SHA-256 values; the service refuses to start on any mismatch."""
+    d = ScoringSettings()
+    if not parser.has_section("scoring"):
+        return d
+    sec = parser["scoring"]
+    unknown = set(sec) - {"enabled", "model_dir"} - {f"sha256_e{n}" for n in range(1, 6)}
+    if unknown:
+        raise ConfigError(f"[scoring] unknown keys: {', '.join(sorted(unknown))}")
+    sha = {code: sec.get(f"sha256_{code.lower()}", DEFAULT_SHA256[code]).strip().lower() for code in EXERCISES}
+    return ScoringSettings(enabled=sec.getboolean("enabled", fallback=False),
+                           model_dir=sec.get("model_dir", "").strip(), sha256=sha)
+
+
 def load_config(path: str) -> Config:
     parser = configparser.ConfigParser(interpolation=None)
     if not Path(path).is_file():
@@ -165,6 +188,7 @@ def load_config(path: str) -> Config:
             mirror_hold_seconds=float(section.get("mirror_hold_seconds", d.mirror_hold_seconds)),
             camera=_camera(parser),
             reps=_reps(parser),
+            scoring=_scoring(parser),
         ).validate()
     except ValueError as error:
         raise ConfigError(f"invalid value: {error}") from error

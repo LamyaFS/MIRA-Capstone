@@ -29,15 +29,24 @@ import {
 } from "../_shared/http.ts";
 import { parseRpcResult } from "../_shared/rpc.ts";
 import { createAdminClient, getBearerToken, getCallerUser } from "../_shared/supabase.ts";
-import { START_LINKED_SESSION, validateKioskRequest } from "./validate.ts";
+import {
+  RECORD_SET_SCORE,
+  SET_SCORE_KEYS,
+  START_LINKED_SESSION,
+  validateKioskRequest,
+  validateSetScoreRequest,
+} from "./validate.ts";
 
 const ALLOWED_KEYS = [
-  "action",
-  "session_id",
-  "sequence_number",
-  "sets_completed",
-  "repetitions_completed",
-] as const;
+  ...new Set([
+    "action",
+    "session_id",
+    "sequence_number",
+    "sets_completed",
+    "repetitions_completed",
+    ...SET_SCORE_KEYS,
+  ]),
+];
 
 const GENERIC_ERROR = "MIRA could not update the session. Please try again.";
 
@@ -60,6 +69,8 @@ const CODE_RESPONSES: Record<string, { status: number; message: string }> = {
   robot_busy: { status: 409, message: "This MIRA already has another session." },
   session_on_other_robot: { status: 409, message: "The session is running on another MIRA." },
   no_assignments: { status: 409, message: "No exercises are currently assigned." },
+  // record_set_score
+  invalid_score: { status: 400, message: "The set score is not valid." },
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -77,6 +88,43 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (!caller) return errorResponse(401, "Authentication required.", correlationId);
 
     const body = await readJsonBody(req, ALLOWED_KEYS);
+
+    // record_set_score: one AI movement-quality result per set (robot only; the
+    // database checks the session is the caller's own).
+    if (body.action === RECORD_SET_SCORE) {
+      const score = validateSetScoreRequest(body);
+      if (!score.ok) {
+        const mapped = CODE_RESPONSES[score.code];
+        return jsonResponse(mapped.status, { error: mapped.message, code: score.code, correlation_id: correlationId });
+      }
+      const r = score.request;
+      const { data, error } = await admin.rpc("kiosk_record_set_score", {
+        p_caller_profile_id: caller.id,
+        p_session_id: r.sessionId,
+        p_sequence_number: r.sequenceNumber,
+        p_set_number: r.setNumber,
+        p_scored: r.scored,
+        p_po: r.po,
+        p_cf: r.cf,
+        p_chunks: r.chunks,
+        p_long_set: r.longSet,
+        p_model_sha256: r.modelSha256,
+        p_reason: r.reason,
+      });
+      if (error) {
+        logEvent("error", correlationId, "kiosk_set_score", { code: error.code ?? null });
+        return errorResponse(500, GENERIC_ERROR, correlationId);
+      }
+      const result = parseRpcResult(data);
+      if (!result) return errorResponse(500, GENERIC_ERROR, correlationId);
+      if (!result.ok) {
+        const mapped = CODE_RESPONSES[result.code] ?? { status: 400, message: GENERIC_ERROR };
+        return jsonResponse(mapped.status, { error: mapped.message, code: result.code, correlation_id: correlationId });
+      }
+      logEvent("info", correlationId, "kiosk_set_score", { scored: r.scored, already: result.already === true });
+      return jsonResponse(200, { ok: true, already: result.already === true, correlation_id: correlationId });
+    }
+
     const validation = validateKioskRequest(body);
     if (!validation.ok) {
       const mapped = CODE_RESPONSES[validation.code];
