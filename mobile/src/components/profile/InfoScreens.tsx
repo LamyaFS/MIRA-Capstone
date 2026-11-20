@@ -61,7 +61,7 @@ const HELP_COMMON: Block[] = [
       },
       {
         title: 'How exercise plans work',
-        body: 'Therapists assign exercises with sets, repetitions, frequency and instructions. Patients see their active plan under Exercises; changes made by the therapist appear after a refresh.',
+        body: 'Therapists assign each exercise with sets, repetitions per set, rest between sets and instructions; changes apply from the next session. Patients see their active plan under Exercises; changes made by the therapist appear after a refresh.',
       },
     ],
   },

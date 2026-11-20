@@ -924,3 +924,8 @@ button.plan-item:active:not(:disabled) { background: var(--sky-soft); }
 /* Camera repetition counting (VITE_MIRA_REP_COUNTING_ENABLED). */
 .set-complete-prompt { margin: 0 0 0.6rem; padding: 0.8rem 1rem; border-radius: 0.8rem; background: #e7f6ee; color: #0f5b33; font-size: 1.5rem; font-weight: 700; }
 .camera-fallback { margin: 0.4rem 0 0; color: #6b4300; font-size: 1.3rem; }
+
+/* Rest between sets (live exercise screen). */
+.exec-rest { gap: 0.6rem; }
+.exec-rest-label { font-size: 1.6rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #1c5cab; }
+.exec-rest-skip { margin-top: 0.8rem; }

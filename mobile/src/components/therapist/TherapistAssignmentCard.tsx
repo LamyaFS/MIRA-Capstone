@@ -7,7 +7,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { ExerciseThumbnail } from '@/components/ui/ExerciseImage';
-import { formatDate, formatSetsReps } from '@/lib/format';
+import { formatDose } from '@/lib/dose';
+import { formatDate } from '@/lib/format';
 import { colors, spacing, typography } from '@/theme';
 import type { TherapistAssignment } from '@/types/therapist';
 
@@ -30,9 +31,7 @@ export function TherapistAssignmentCard({ assignment, onEdit, onDeactivate, busy
           <Text style={typography.subheading} numberOfLines={2}>
             {name}
           </Text>
-          <Text style={typography.caption}>
-            {formatSetsReps(assignment.sets, assignment.repetitions)} · {assignment.frequency}
-          </Text>
+          <Text style={typography.caption}>{formatDose(assignment)}</Text>
         </View>
       </View>
       {assignment.therapistInstructions ? (

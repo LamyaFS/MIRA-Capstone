@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_FEED_URL, readMonitorConfig, type MonitorConfig } from './config.ts';
-import { INITIAL_STATE, isReliable, reminderText, step, topLabel, whyUncertain, type MonitorState } from './engine.ts';
+import { INITIAL_STATE, isReliable, pauseMonitor, reminderText, step, topLabel, whyUncertain, type MonitorState } from './engine.ts';
 import { createHttpFeed } from './feed.ts';
 import { SimulatedFeed, type Scenario } from './simulatedFeed.ts';
 import { parsePrediction, type Prediction } from './types.ts';
@@ -174,6 +174,17 @@ test('debug reasons agree with the gate and name the first failing check', () =>
   assert.equal(isReliable(low, CONFIG), false);
 });
 
+test('paused (rest between sets): no streak, no notice, and a fresh streak afterwards', () => {
+  const running = run(mismatching(4));
+  assert.equal(running.state.streakWindows, 4);
+  const paused = pauseMonitor(run(mismatching(7)).state);
+  assert.deepEqual([paused.streakWindows, paused.streakStartMs, paused.noticeSinceMs], [0, null, null]);
+  assert.equal(paused.reminders, 1, 'history is kept');
+  // After the rest, a reminder needs a full new streak (and the cooldown).
+  const after = run(mismatching(8, 100), 'E5', pauseMonitor(running.state), 60_000);
+  assert.deepEqual(after.reminders, [65_000]);
+});
+
 test('cooldown: at most one reminder per ~20 s, then again if it continues', () => {
   const { reminders } = run(mismatching(50));
   assert.deepEqual(reminders, [5000, 25000, 45000]);
@@ -280,7 +291,11 @@ test('simulated feed: scenarios behave as labelled', async () => {
 test('wiring: live exercise screen only; flag off means nothing runs', () => {
   const screens = source('../components/ExerciseScreens.tsx');
   assert.equal(screens.match(/useActivityMonitor\(/g)?.length, 1, 'only the live exercise screen');
-  assert.match(screens, /useActivityMonitor\(exercise\)/);
+  // Paused during the rest between sets.
+  assert.match(screens, /useActivityMonitor\(exercise, \{ paused: resting \}\)/);
+  assert.match(source('useActivityMonitor.ts'), /if \(pausedRef\.current\) \{\s*stateRef\.current = pauseMonitor\(stateRef\.current\);/);
+  assert.match(source('useActivityMonitor.ts'), /if \(prediction && !pausedRef\.current\)/);
+  assert.match(source('useActivityMonitor.ts'), /if \(paused\) speech\.stop\(\);/);
   assert.match(screens, /<MonitorNotice text=\{monitor\.notice\} \/>/);
   assert.match(screens, /import\.meta\.env\.DEV && monitor\.simulation \?/);
   // The debug overlay is behind a build-time flag check (left out of builds without it).

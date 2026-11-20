@@ -213,8 +213,14 @@ test('manual counts are labelled on the live and results screens', () => {
   assert.match(code('../components/ExerciseResultScreen.tsx'), /<MovementQualityCard variant="result" \/>/);
 });
 
-test('live exercise screen has no time-remaining countdown', () => {
+test('live exercise screen: no exercise time limit; the only timer is the prescribed rest between sets', () => {
   const screens = code('../components/ExerciseScreens.tsx');
   const execute = screens.slice(screens.indexOf('export function ExecuteScreen'));
-  assert.doesNotMatch(execute, /setInterval|setTimeout|remaining|seconds|timer/i);
+  // Exactly one interval, and it only counts down the rest (helpers from restBetweenSets).
+  assert.equal(execute.match(/setInterval/g)?.length, 1);
+  assert.doesNotMatch(execute, /setTimeout|remaining/i);
+  assert.match(execute, /if \(!rest\) return;\s*const timer = window\.setInterval/);
+  assert.match(execute, /secondsLeft\(rest\.endsAtMs, nowMs\)/);
+  // The rest is prescribed by the therapist (session snapshot), never a kiosk constant.
+  assert.match(execute, /afterSetComplete\(next, exercise\.prescribedRestSeconds\)/);
 });

@@ -1,7 +1,7 @@
 // Exercise preparation and execution screens. They render progress and call
 // back to the SessionRunner; they never talk to the backend themselves.
 
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 import {
   allSetsDone,
@@ -13,9 +13,11 @@ import {
   type ProgressSource,
 } from '../execution/exerciseProgress';
 import { completionValues, prescribedTotalRepetitions } from '../execution/exerciseResults';
+import { REST_END_CUES, repetitionCues, setCompleteCues } from '../execution/liveCues';
+import { afterSetComplete, formatRest, secondsLeft } from '../execution/restBetweenSets';
 import { dose, exerciseTitle } from '../lib/format';
 import { instructionSteps } from '../lib/videoMedia';
-import { SET_COMPLETE_TEXT, spokenNumber } from '../monitoring/cameraReps';
+import { SET_COMPLETE_TEXT } from '../monitoring/cameraReps';
 import type { SetScoreResult } from '../monitoring/setScoring';
 import { useActivityMonitor } from '../monitoring/useActivityMonitor';
 import { useCameraReps } from '../monitoring/useCameraReps';
@@ -258,25 +260,38 @@ export function ExecuteScreen({
   const done = allSetsDone(progress);
   const reached = setTargetReached(progress);
   const displaySet = Math.min(progress.currentSet, progress.prescribedSets);
+
+  // Rest between sets (therapist-set, 0 = none). Display and speech only: it
+  // never changes counts, results or the session.
+  const [rest, setRest] = useState<{ endsAtMs: number } | null>(null);
+  const [nowMs, setNowMs] = useState(0);
+  const resting = rest !== null;
+
   // Wrong-exercise reminder (off unless VITE_MIRA_MONITOR_ENABLED=true). Display
-  // only: it never changes counts, results or the session.
-  const monitor = useActivityMonitor(exercise);
+  // only: it never changes counts, results or the session. Paused during the
+  // rest, so standing still between sets never triggers a reminder.
+  const monitor = useActivityMonitor(exercise, { paused: resting });
+
+  // ONE speech controller for every live cue: rest, "Next set", the spoken
+  // count and the set-complete prompt (two controllers would cut each other off).
+  const [cues] = useState(() => new SpokenGuidanceController(browserSpeechEngine(), () => undefined));
+  useEffect(() => () => cues.stop(), [cues]); // leaving the screen silences the cues
 
   // Camera repetition counting (off unless VITE_MIRA_REP_COUNTING_ENABLED=true).
   // Camera counts go through the same progress events as the taps (so the
   // prescription cap applies); -1 / +1 correct them and are never spoken.
+  // Counting happens only INSIDE a set: never during the rest (after Complete
+  // Set the progress model is already on the next set).
   const progressRef = useRef(progress);
   const promptedSetRef = useRef<number | null>(null);
   const spokenRef = useRef(false);
   const [usedCamera, setUsedCamera] = useState(false);
   const [corrected, setCorrected] = useState(false);
-  const [cues] = useState(() => new SpokenGuidanceController(browserSpeechEngine(), () => undefined));
-  useEffect(() => () => cues.stop(), [cues]); // leaving the screen silences the cues
   useEffect(() => {
     progressRef.current = progress;
   });
 
-  const camera = useCameraReps(exercise, !done && !reached, (n) => {
+  const camera = useCameraReps(exercise, !done && !reached && !resting, (n) => {
     const before = progressRef.current;
     let next = before;
     for (let i = 0; i < n; i++) next = progressReducer(next, { type: 'repetition' });
@@ -285,12 +300,9 @@ export function ExecuteScreen({
     for (let i = 0; i < added; i++) dispatch({ type: 'repetition' });
     progressRef.current = next;
     setUsedCamera(true);
-    const segments = spokenRef.current ? [spokenNumber(next.repetitionsInSet)] : [];
-    if (setTargetReached(next) && !allSetsDone(next)) {
-      promptedSetRef.current = next.currentSet;
-      segments.push(SET_COMPLETE_TEXT);
-    }
-    if (segments.length > 0) cues.speak(segments);
+    const said = repetitionCues(next, spokenRef.current);
+    if (said.prompted) promptedSetRef.current = next.currentSet;
+    if (said.cues.length > 0) cues.speak(said.cues);
   });
   useEffect(() => {
     spokenRef.current = camera.spokenCount;
@@ -303,25 +315,53 @@ export function ExecuteScreen({
     cues.speak([SET_COMPLETE_TEXT]);
   }, [camera.enabled, done, reached, progress.currentSet, cues]);
 
-  // When the current set started (the live screen opens at the start of set 1).
+  // Set boundaries for movement-quality scoring: a set runs from the start of
+  // the live screen (set 1) or the END OF THE REST (later sets) to its Complete
+  // Set tap. The rest is never part of a set.
   const setStartRef = useRef(0);
   useEffect(() => {
     setStartRef.current = Date.now();
   }, []);
 
   const handleEvent = (event: ProgressEvent) => {
+    const next = progressReducer(progress, event);
+    if (next === progress) return; // not accepted: nothing happens
     if (camera.enabled && (event.type === 'repetition' || event.type === 'repetition_undo')) setCorrected(true);
-    const accepted = progressReducer(progress, event) !== progress;
     dispatch(event);
-    if (event.type === 'set_complete' && accepted) {
-      const now = Date.now();
-      onSetComplete?.(progress.currentSet, setStartRef.current, now); // scored in the background
-      setStartRef.current = now;
-      camera.rebaseline(); // the next set counts from now
+    if (event.type !== 'set_complete') return;
+    const now = Date.now();
+    onSetComplete?.(progress.currentSet, setStartRef.current, now); // scored in the background, during the rest
+    setStartRef.current = now; // replaced by the end of the rest when there is one
+    camera.rebaseline(); // the next set counts from its own start
+    const after = afterSetComplete(next, exercise.prescribedRestSeconds);
+    if (after.kind === 'rest') {
+      setNowMs(now);
+      setRest({ endsAtMs: now + after.seconds * 1000 });
     }
+    const said = setCompleteCues(after);
+    if (said.length > 0) cues.speak(said);
   };
   const countSource: ProgressSource = usedCamera ? (corrected ? 'camera-corrected' : 'camera') : 'manual-development';
   const liveSource: ProgressSource = camera.source === 'camera' ? (corrected ? 'camera-corrected' : 'camera') : countSource;
+
+  const endRest = useCallback(() => {
+    setRest(null);
+    setStartRef.current = Date.now(); // the next set starts now (scoring boundary)
+    cues.speak([...REST_END_CUES]);
+  }, [cues]);
+
+  useEffect(() => {
+    if (!rest) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      if (now >= rest.endsAtMs) endRest();
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [rest, endRest]);
+
+  const restLeft = rest ? secondsLeft(rest.endsAtMs, nowMs) : 0;
+  const restUnit = restLeft >= 60 ? 'left' : restLeft === 1 ? 'second left' : 'seconds left';
 
   return (
     <main className="screen exec">
@@ -347,23 +387,38 @@ export function ExecuteScreen({
         <section className="card exec-progress" aria-labelledby="exec-progress-title">
           <div className="exec-progress-head">
             <h2 id="exec-progress-title" className="exec-set">
-              {done ? 'All sets complete' : `Set ${displaySet} of ${progress.prescribedSets}`}
+              {done
+                ? 'All sets complete'
+                : rest
+                  ? `Rest before set ${displaySet} of ${progress.prescribedSets}`
+                  : `Set ${displaySet} of ${progress.prescribedSets}`}
             </h2>
             <SourceTag source={liveSource} />
           </div>
-          {camera.enabled && camera.source === 'manual' && !done ? (
+          {camera.enabled && camera.source === 'manual' && !done && !rest ? (
             <p className="camera-fallback" role="status">
               Camera count not available right now: count by hand.
             </p>
           ) : null}
-          {/* No timer: the therapist's sets and repetitions define the exercise. */}
-          <div className="exec-current" aria-live="polite">
-            <span className="counter-big">
-              {done ? progress.prescribedRepetitions : progress.repetitionsInSet}{' '}
-              <span className="counter-of">of {progress.prescribedRepetitions}</span>
-            </span>
-            <span className="counter-label">repetitions this set</span>
-          </div>
+          {/* The therapist's sets, repetitions and rest define the exercise. */}
+          {rest ? (
+            <div className="exec-current exec-rest" role="timer" aria-live="polite">
+              <span className="exec-rest-label">Rest</span>
+              <span className="counter-big">{formatRest(restLeft)}</span>
+              <span className="counter-label">{restUnit}</span>
+              <button className="btn btn-primary btn-lg exec-rest-skip" onClick={endRest} disabled={busy}>
+                Skip rest <Icon name="arrowRight" />
+              </button>
+            </div>
+          ) : (
+            <div className="exec-current" aria-live="polite">
+              <span className="counter-big">
+                {done ? progress.prescribedRepetitions : progress.repetitionsInSet}{' '}
+                <span className="counter-of">of {progress.prescribedRepetitions}</span>
+              </span>
+              <span className="counter-label">repetitions this set</span>
+            </div>
+          )}
           <div className="tallies">
             <Tally label="Sets completed" done={progress.setsCompleted} target={progress.prescribedSets} />
             <Tally
@@ -372,14 +427,16 @@ export function ExecuteScreen({
               target={prescribedTotalRepetitions(progress.prescribedSets, progress.prescribedRepetitions)}
             />
           </div>
-          <DevProgressControls
-            progress={progress}
-            dispatch={handleEvent}
-            busy={busy}
-            onCompleteExercise={() => onComplete(completionValues(progress), countSource)}
-            mode={camera.source === 'camera' ? 'camera' : 'manual'}
-            showUndo={camera.enabled}
-          />
+          {rest ? null : (
+            <DevProgressControls
+              progress={progress}
+              dispatch={handleEvent}
+              busy={busy}
+              onCompleteExercise={() => onComplete(completionValues(progress), countSource)}
+              mode={camera.source === 'camera' ? 'camera' : 'manual'}
+              showUndo={camera.enabled}
+            />
+          )}
         </section>
         <MovementQualityCard variant="live" />
       </div>

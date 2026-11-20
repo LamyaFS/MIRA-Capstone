@@ -12,8 +12,6 @@ export interface ExerciseOption {
   code: string;
   name: string;
   description: string;
-  defaultSets: number;
-  defaultRepetitions: number;
 }
 
 export interface CreatePatientRequest {
@@ -32,8 +30,8 @@ export interface CreatePatientResponse {
 
 export interface PrescriptionValues {
   sets: number;
-  repetitions: number;
-  frequency: string;
+  repetitions: number; // per set
+  restSeconds: number; // between sets
   instructions: string | null;
 }
 

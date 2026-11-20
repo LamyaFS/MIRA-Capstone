@@ -12,6 +12,7 @@ import { browserSpeechEngine, SpokenGuidanceController } from '../speech/spokenG
 import type { MonitorConfig } from './config';
 import {
   INITIAL_STATE,
+  pauseMonitor,
   reminderText,
   step,
   whyUncertain,
@@ -40,6 +41,7 @@ export interface MonitorDebug {
   reason: UncertainReason | null; // why it does not count, if it does not
   streakWindows: number;
   reminders: number;
+  paused: boolean; // rest between sets: windows ignored
 }
 
 export interface ActivityMonitor {
@@ -54,7 +56,15 @@ interface ExerciseRef {
   name: string;
 }
 
-export function useActivityMonitor(exercise: ExerciseRef, configOverride?: MonitorConfig): ActivityMonitor {
+// options.paused: the rest between sets. While paused the monitor ignores
+// windows, keeps no streak, hides the notice and stays silent.
+export function useActivityMonitor(
+  exercise: ExerciseRef,
+  options: { paused?: boolean } = {},
+  configOverride?: MonitorConfig,
+): ActivityMonitor {
+  const paused = options.paused === true;
+  const pausedRef = useRef(paused);
   const [config] = useState(() => configOverride ?? monitorConfig());
   const useSimulation = import.meta.env.DEV && config.enabled && config.simulated;
   // Production / real feed: created once. Simulation: loaded lazily below (development only).
@@ -89,6 +99,12 @@ export function useActivityMonitor(exercise: ExerciseRef, configOverride?: Monit
       if (result.remind) speech.speak([reminderText(exercise.name)]);
     };
     const timer = window.setInterval(() => {
+      if (pausedRef.current) {
+        stateRef.current = pauseMonitor(stateRef.current);
+        setState(stateRef.current);
+        if (config.debug) setDebugNowMs(Date.now());
+        return;
+      }
       apply(step(stateRef.current, { type: 'tick', atMs: Date.now() }, config, exercise.code));
       if (config.debug) setDebugNowMs(Date.now());
       if (inFlight) return;
@@ -96,7 +112,7 @@ export function useActivityMonitor(exercise: ExerciseRef, configOverride?: Monit
       feed
         .latest()
         .then((prediction) => {
-          if (prediction) {
+          if (prediction && !pausedRef.current) {
             apply(step(stateRef.current, { type: 'prediction', atMs: Date.now(), prediction }, config, exercise.code));
             if (config.debug) setLastPrediction(prediction);
           }
@@ -111,6 +127,12 @@ export function useActivityMonitor(exercise: ExerciseRef, configOverride?: Monit
       speech.stop();
     };
   }, [config, feed, exercise.code, exercise.name, speech]);
+
+  // Entering the rest: silence any reminder that is being spoken.
+  useEffect(() => {
+    pausedRef.current = paused;
+    if (paused) speech.stop();
+  }, [paused, speech]);
 
   if (!config.enabled) return { status: 'off', notice: null, simulation: null, debug: null };
 
@@ -134,6 +156,7 @@ export function useActivityMonitor(exercise: ExerciseRef, configOverride?: Monit
         reason: lastPrediction ? whyUncertain(lastPrediction, config) : null,
         streakWindows: state.streakWindows,
         reminders: state.reminders,
+        paused,
       }
     : null;
 

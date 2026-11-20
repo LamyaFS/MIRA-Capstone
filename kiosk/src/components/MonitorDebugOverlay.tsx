@@ -84,7 +84,7 @@ export function MonitorDebugOverlay({
               {EXERCISE_CODES.map((code, i) => `${code} ${pct(p.probs?.[i] ?? 0)}`).join('   ')}
             </span>
           ) : null}
-          <span>Status: {STATUS[debug.status]}</span>
+          <span>Status: {debug.paused ? 'PAUSED (rest between sets)' : STATUS[debug.status]}</span>
           {debug.reason ? <span>Why: {REASON[debug.reason]}</span> : null}
           {p ? (
             <span>

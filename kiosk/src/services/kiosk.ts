@@ -10,6 +10,7 @@
 
 import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 
+import { normalizeRestSeconds } from '../execution/restBetweenSets';
 import { supabase } from '../lib/supabase';
 import type { SetScoreResult } from '../monitoring/setScoring';
 import { parseRobotState, type RobotState } from '../robot/robotState';
@@ -57,6 +58,8 @@ function parseExercise(value: unknown): KioskSessionExercise {
     instructions: str(value, 'instructions'),
     prescribedSets: num(value, 'prescribed_sets'),
     prescribedRepetitions: num(value, 'prescribed_repetitions'),
+    // Older servers do not send it yet: no rest.
+    prescribedRestSeconds: normalizeRestSeconds(value.prescribed_rest_seconds),
     prescribedInstructions: typeof value.prescribed_instructions === 'string' ? value.prescribed_instructions : null,
     status: status as KioskSessionExercise['status'],
   };

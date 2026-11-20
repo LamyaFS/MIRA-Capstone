@@ -109,8 +109,9 @@ you're ready."** **Complete Set** stays a tap.
 screen, the live signal, both thresholds, the phase, the service counter, this
 set's increase and the source.
 
-**When merged with the rest-between-sets feature:** counting applies only inside
-a set, so nothing is counted during the rest.
+**Rest between sets:** counting is off during the rest. The counting flag is
+`!done && !reached && !resting`, and the baseline follows the counter, so nothing
+appears in a burst afterwards.
 
 ## Evaluation
 

@@ -705,9 +705,10 @@ These exercises may be available to all three patient groups, but **assignment m
 | `patient_id`   | UUID        | Foreign key → `patients.id`. |
 | `therapist_id` | UUID        | Foreign key → `therapists.id`. |
 | `exercise_id`  | UUID        | Foreign key → `exercises.id`. |
-| `sets`         | integer     | Planned constraint: `> 0`. |
-| `repetitions`  | integer     | Planned constraint: `> 0`. |
-| `frequency`    | text        | |
+| `sets`         | integer     | 1–5 on active prescriptions. |
+| `repetitions`  | integer     | Per set; 1–30 on active prescriptions. |
+| `rest_seconds` | integer     | Rest between sets, 0–180 s (0 = no rest). Existing rows backfilled with 0. See `docs/prescription-dose.md`. |
+| `frequency`    | text        | **Retired** (history only; NULL for new prescriptions). |
 | `instructions` | text        | Nullable. |
 | `is_active`    | boolean     | |
 | `assigned_at`  | timestamptz | `default now()`. |
@@ -726,7 +727,7 @@ These exercises may be available to all three patient groups, but **assignment m
 
 **Prescription history**
 
-- Meaningful changes to the **exercise, sets, repetitions, or instructions** must **not** overwrite the existing prescription. Instead:
+- Meaningful changes to the **exercise, sets, repetitions, rest, or instructions** must **not** overwrite the existing prescription. Instead:
   1. old assignment → `is_active = false`
   2. new assignment → **new row** with the new prescription
 - This preserves basic prescription history even before the audit system exists.
@@ -793,6 +794,7 @@ These exercises may be available to all three patient groups, but **assignment m
 | `prescribed_sets`         | integer     | Required. Snapshot. Planned constraint: `> 0`. |
 | `prescribed_repetitions`  | integer     | Required. Snapshot. Planned constraint: `> 0`. |
 | `prescribed_instructions` | text        | Nullable. Snapshot. |
+| `prescribed_rest_seconds` | integer     | 0–180. Snapshot, copied from the assignment by the database; immutable. |
 | `sets_completed`          | integer     | Planned constraint: `>= 0`. |
 | `repetitions_completed`   | integer     | Planned constraint: `>= 0`. |
 | `status`                  | text + CHECK | Allowed values: `pending`, `active`, `completed`, `skipped`. |
@@ -958,7 +960,7 @@ create session_exercises from active assignments
 ```
 
 - The new rehab session is created **unbound** (`device_id` is null) with status `pending`, and is later paired with a kiosk (see [Device Pairing](#device-pairing)).
-- Each session exercise snapshots `assignment_id`, `exercise_id`, `prescribed_sets`, `prescribed_repetitions`, and `prescribed_instructions` from its active assignment.
+- Each session exercise snapshots `assignment_id`, `exercise_id`, `prescribed_sets`, `prescribed_repetitions`, `prescribed_rest_seconds` and `prescribed_instructions` from its active assignment.
 - Creating the rehab session and its session exercises should behave **atomically** as far as practical.
 - **No active assignments:** a rehab session cannot be created with zero exercises. If the patient has no active assignments, the operation:
   - does **not** create a `rehab_sessions` row

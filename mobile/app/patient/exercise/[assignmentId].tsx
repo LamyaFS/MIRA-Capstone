@@ -72,12 +72,9 @@ export default function ExerciseDetailScreen() {
 
               <StatRow>
                 <StatTile value={String(item.sets)} label={item.sets === 1 ? 'Set' : 'Sets'} />
-                <StatTile value={String(item.repetitions)} label={item.repetitions === 1 ? 'Repetition' : 'Repetitions'} />
+                <StatTile value={String(item.repetitions)} label={item.repetitions === 1 ? 'Rep per set' : 'Reps per set'} />
+                <StatTile value={item.restSeconds === 0 ? '—' : `${item.restSeconds} s`} label="Rest between sets" />
               </StatRow>
-              <Card tone="soft">
-                <Text style={typography.label}>How often</Text>
-                <Text style={typography.body}>{item.frequency}</Text>
-              </Card>
 
               <SectionHeader title="How to do it" />
               <SpokenGuidance

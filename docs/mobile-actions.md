@@ -25,7 +25,7 @@ Migration: `supabase/migrations/20260930124532_prescriptions_and_session_start.s
 ### Prescriptions
 
 - The therapist is always derived from the authenticated caller; the client cannot choose `therapist_id`.
-- **Create:** caller must be a therapist with an ACTIVE relationship to the patient; exercise must be active; `sets` 1–20, `repetitions` 1–100, frequency non-blank (≤ 100 chars), instructions optional (≤ 1000 chars); no duplicate active prescription for the same patient + therapist + exercise.
+- **Create:** caller must be a therapist with an ACTIVE relationship to the patient; exercise must be active; `sets` 1–5, `repetitions` per set 1–30, `rest_seconds` 0–180 (see `docs/prescription-dose.md`; frequency is retired and rejected), instructions optional (≤ 1000 chars); no duplicate active prescription for the same patient + therapist + exercise.
 - **Replace (edit):** only the prescribing therapist, only an active prescription, values must change. In ONE transaction the old row is set inactive and a new row is created (the exercise is kept; to change exercise, deactivate and assign a new one). If anything fails, both steps roll back.
 - **Deactivate:** only the prescribing therapist. Never deletes; inactive prescriptions cannot be reactivated.
 - Other therapists' prescriptions are shown read-only; the backend rejects any attempt to change them (`not_owner`).
@@ -34,7 +34,7 @@ Migration: `supabase/migrations/20260930124532_prescriptions_and_session_start.s
 
 - Caller must be a fully onboarded patient (email verified, temporary password replaced and cleared, profile completed). This uses `private.is_profile_fully_onboarded`, which is now also the implementation behind the RLS helper `private.is_patient_fully_onboarded()`, so both can never drift apart.
 - Valid assignments: the patient's own, active, exercise active, AND the prescribing therapist still has an active relationship (checked defensively).
-- One transaction creates the `rehab_sessions` row (`pending`, no device) and one `session_exercises` row per valid assignment, snapshotting `prescribed_sets`, `prescribed_repetitions` and `prescribed_instructions`. Any failure rolls everything back; an empty session can never remain.
+- One transaction creates the `rehab_sessions` row (`pending`, no device) and one `session_exercises` row per valid assignment, snapshotting `prescribed_sets`, `prescribed_repetitions`, `prescribed_rest_seconds` and `prescribed_instructions`. Any failure rolls everything back; an empty session can never remain.
 - **Open session:** if the patient already has a `pending`/`active` session, it is returned (`created: false`) instead of creating another. The patient row is locked so concurrent requests cannot race; the existing unique index is a second safeguard. Existing sessions are never cancelled automatically.
 - **No valid assignments:** no session is created; the app shows "No active exercises are currently assigned."
 - The session is **not** activated, bound to a device, or completed. No scores or feedback are created.

@@ -133,11 +133,18 @@ test('wiring: no polling when off; corrections are never spoken; the source is n
   assert.match(hook, /enabled \? createHttpFeed\(config\.feedUrl\) : null/);
   assert.doesNotMatch(hook, /supabase|kiosk-session|method: 'POST'/);
   const screens = source('../components/ExerciseScreens.tsx');
-  // Speech only in the camera callback (numbers, gated by spokenRef) and the set-complete prompt.
-  assert.equal(screens.match(/cues\.speak\(/g)?.length, 2);
-  assert.match(screens, /const segments = spokenRef\.current \? \[spokenNumber\(next\.repetitionsInSet\)\] : \[\];/);
+  // ONE controller speaks: after a camera count (numbers gated by spokenRef), the
+  // set-complete prompt, after Complete Set (rest / next set) and at the rest's end.
+  assert.equal(screens.match(/new SpokenGuidanceController\(/g)?.length, 1, 'one controller for all live cues');
+  assert.equal(screens.match(/cues\.speak\(/g)?.length, 4);
+  assert.match(screens, /const said = repetitionCues\(next, spokenRef\.current\);/);
+  // In handleEvent nothing is spoken before the set_complete branch: corrections are silent.
   const handler = screens.slice(screens.indexOf('const handleEvent'), screens.indexOf('const countSource'));
-  assert.doesNotMatch(handler, /speak/, 'corrections (+1 / -1 taps) are never spoken');
+  const beforeSetComplete = handler.slice(0, handler.indexOf("if (event.type !== 'set_complete') return;"));
+  assert.ok(beforeSetComplete.length > 0);
+  assert.doesNotMatch(beforeSetComplete, /speak/, 'corrections (+1 / -1 taps) are never spoken');
+  // Counting only inside a set: never during the rest.
+  assert.match(screens, /useCameraReps\(exercise, !done && !reached && !resting,/);
   // complete_exercise sends only sets and repetitions; the source is a separate argument.
   const runner = source('../components/SessionRunner.tsx');
   assert.match(runner, /onComplete=\{\(values, source\) => void complete\(values, source\)\}/);

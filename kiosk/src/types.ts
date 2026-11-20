@@ -14,6 +14,7 @@ export interface KioskSessionExercise {
   instructions: string;
   prescribedSets: number;
   prescribedRepetitions: number;
+  prescribedRestSeconds: number; // rest between sets (0 = none), from the session snapshot
   prescribedInstructions: string | null;
   status: 'pending' | 'active' | 'completed' | 'skipped';
 }

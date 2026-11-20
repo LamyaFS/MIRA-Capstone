@@ -1,7 +1,10 @@
 // Assign a new exercise (create) or edit an existing prescription (replace).
-// All writes go through the trusted manage-prescription Edge Function.
-// Editing never changes a prescription in place: the backend deactivates the
-// old row and creates a new one, preserving history.
+// The therapist sets the dose per exercise: sets (1-5), repetitions per set
+// (1-30) and rest between sets (0-180 s), starting from a preset (Standard by
+// default) that can then be edited. All writes go through the trusted
+// manage-prescription Edge Function. Editing never changes a prescription in
+// place: the backend deactivates the old row and creates a new one, preserving
+// history; sessions already started keep their own copy.
 
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -19,20 +22,15 @@ import { InfoNote } from '@/components/ui/InfoNote';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { useActiveExercises, useTherapistAssignment } from '@/hooks/therapist';
-import {
-  createPrescription,
-  PRESCRIPTION_LIMITS,
-  replacePrescription,
-  validatePrescription,
-} from '@/services/therapistActions';
+import { DEFAULT_DOSE, DOSE_LIMITS, DOSE_PRESETS, type DosePresetKey, presetFor } from '@/lib/dose';
+import { createPrescription, replacePrescription, validatePrescription } from '@/services/therapistActions';
 import { colors, spacing, typography } from '@/theme';
 import type { PrescriptionValues } from '@/types/actions';
 
-const FREQUENCY_PRESETS = [
-  { value: 'Daily', label: 'Daily' },
-  { value: 'Twice daily', label: 'Twice daily' },
-  { value: '3 times per week', label: '3× / week' },
-] as const;
+const PRESET_OPTIONS = (Object.keys(DOSE_PRESETS) as DosePresetKey[]).map((key) => ({
+  value: key,
+  label: DOSE_PRESETS[key].label,
+}));
 
 function toInt(text: string): number {
   return /^\d+$/.test(text.trim()) ? Number(text.trim()) : NaN;
@@ -45,9 +43,10 @@ export default function PrescriptionEditorScreen() {
   const existing = useTherapistAssignment(assignmentId);
 
   const [exerciseId, setExerciseId] = useState<string | null>(null);
-  const [sets, setSets] = useState('');
-  const [repetitions, setRepetitions] = useState('');
-  const [frequency, setFrequency] = useState('Daily');
+  // New prescriptions start from the Standard preset.
+  const [sets, setSets] = useState(String(DEFAULT_DOSE.sets));
+  const [repetitions, setRepetitions] = useState(String(DEFAULT_DOSE.repetitions));
+  const [rest, setRest] = useState(String(DEFAULT_DOSE.restSeconds));
   const [instructions, setInstructions] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -61,25 +60,24 @@ export default function PrescriptionEditorScreen() {
     prefilled.current = true;
     setSets(String(current.sets));
     setRepetitions(String(current.repetitions));
-    setFrequency(current.frequency);
+    setRest(String(current.restSeconds));
     setInstructions(current.therapistInstructions ?? '');
   }, [existing.data]);
 
-  function selectExercise(id: string) {
-    setExerciseId(id);
-    const option = exercises.data?.find((item) => item.id === id);
-    if (option) {
-      setSets(String(option.defaultSets));
-      setRepetitions(String(option.defaultRepetitions));
-    }
+  function applyPreset(key: DosePresetKey) {
+    const { dose } = DOSE_PRESETS[key];
+    setSets(String(dose.sets));
+    setRepetitions(String(dose.repetitions));
+    setRest(String(dose.restSeconds));
   }
+  const selectedPreset = presetFor({ sets: toInt(sets), repetitions: toInt(repetitions), restSeconds: toInt(rest) });
 
   async function handleSave() {
     if (inFlight.current || !patientId) return;
     const values: PrescriptionValues = {
       sets: toInt(sets),
       repetitions: toInt(repetitions),
-      frequency,
+      restSeconds: toInt(rest),
       instructions: instructions.trim() ? instructions : null,
     };
     if (!isReplace && !exerciseId) return setError('Please choose an exercise.');
@@ -107,40 +105,53 @@ export default function PrescriptionEditorScreen() {
 
   const form = (
     <>
+      <Text style={typography.label}>Start from a preset, then adjust</Text>
+      <FilterChips
+        options={PRESET_OPTIONS}
+        value={selectedPreset ?? ('' as DosePresetKey)}
+        onChange={applyPreset}
+      />
+      <Text style={typography.caption}>
+        {selectedPreset ? `${DOSE_PRESETS[selectedPreset].label}: ${DOSE_PRESETS[selectedPreset].hint}` : 'Custom values'}
+      </Text>
       <View style={styles.row}>
         <View style={styles.flex}>
-          <AppTextInput label="Sets" value={sets} onChangeText={setSets} keyboardType="number-pad" maxLength={2} editable={!saving} />
+          <AppTextInput
+            label={`Sets (${DOSE_LIMITS.sets.min}–${DOSE_LIMITS.sets.max})`}
+            value={sets}
+            onChangeText={setSets}
+            keyboardType="number-pad"
+            maxLength={1}
+            editable={!saving}
+          />
         </View>
         <View style={styles.flex}>
           <AppTextInput
-            label="Repetitions"
+            label={`Reps per set (${DOSE_LIMITS.repetitions.min}–${DOSE_LIMITS.repetitions.max})`}
             value={repetitions}
             onChangeText={setRepetitions}
             keyboardType="number-pad"
-            maxLength={3}
+            maxLength={2}
             editable={!saving}
           />
         </View>
       </View>
       <AppTextInput
-        label="Frequency"
-        value={frequency}
-        onChangeText={setFrequency}
-        maxLength={PRESCRIPTION_LIMITS.maxFrequency}
+        label={`Rest between sets, seconds (${DOSE_LIMITS.restSeconds.min}–${DOSE_LIMITS.restSeconds.max})`}
+        value={rest}
+        onChangeText={setRest}
+        keyboardType="number-pad"
+        maxLength={3}
         editable={!saving}
       />
-      <FilterChips
-        options={FREQUENCY_PRESETS}
-        value={FREQUENCY_PRESETS.find((preset) => preset.value === frequency)?.value ?? ('' as 'Daily')}
-        onChange={setFrequency}
-      />
+      <InfoNote message="Changes apply from the patient's next session. Defaults are general starting points; adjust them to the patient." />
       <AppTextInput
         label="Instructions for the patient (optional)"
         value={instructions}
         onChangeText={setInstructions}
         multiline
         textAlignVertical="top"
-        maxLength={PRESCRIPTION_LIMITS.maxInstructions}
+        maxLength={DOSE_LIMITS.maxInstructions}
         editable={!saving}
         style={styles.textArea}
       />
@@ -185,7 +196,7 @@ export default function PrescriptionEditorScreen() {
               return (
                 <Card
                   key={option.id}
-                  onPress={() => selectExercise(option.id)}
+                  onPress={() => setExerciseId(option.id)}
                   accessibilityLabel={`${option.name}${selected ? ', selected' : ''}`}
                   style={selected && styles.selected}
                 >

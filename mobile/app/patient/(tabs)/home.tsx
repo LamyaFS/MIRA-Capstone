@@ -19,7 +19,8 @@ import { StatRow, StatTile } from '@/components/ui/StatTile';
 import { usePatientAssignments, usePatientProfile, usePatientProgress } from '@/hooks/patient';
 import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { useRobotLink } from '@/hooks/useRobotLink';
-import { firstName, formatScore, formatSetsReps, greetingForTime } from '@/lib/format';
+import { formatDose } from '@/lib/dose';
+import { firstName, formatScore, greetingForTime } from '@/lib/format';
 import { spacing, typography } from '@/theme';
 
 export default function PatientHomeScreen() {
@@ -83,9 +84,7 @@ export default function PatientHomeScreen() {
                   <Text style={typography.heading} numberOfLines={1}>
                     {next.exercise?.name ?? 'Exercise unavailable'}
                   </Text>
-                  <Text style={typography.caption}>
-                    {formatSetsReps(next.sets, next.repetitions)} · {next.frequency}
-                  </Text>
+                  <Text style={typography.caption}>{formatDose(next)}</Text>
                 </View>
               </View>
               <PrimaryButton

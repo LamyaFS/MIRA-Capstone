@@ -81,7 +81,10 @@ test('wiring: background only, never through the session flow, nothing for the p
   assert.match(runner, /onSetComplete=\{scoringEnabled \?/);
   // The live screen reports a set only when Complete Set was accepted.
   const screens = source('../components/ExerciseScreens.tsx');
-  assert.match(screens, /if \(event\.type === 'set_complete' && accepted\) \{/);
+  assert.match(screens, /const next = progressReducer\(progress, event\);\s*if \(next === progress\) return;/);
+  assert.match(screens, /if \(event\.type !== 'set_complete'\) return;\s*const now = Date\.now\(\);\s*onSetComplete\?\./);
+  // A set starts when the rest ENDS (the rest is never part of a set).
+  assert.match(screens, /const endRest = useCallback\(\(\) => \{\s*setRest\(null\);\s*setStartRef\.current = Date\.now\(\);/);
   assert.match(screens, /onSetComplete\?\.\(progress\.currentSet, setStartRef\.current, now\)/);
   // The score is rendered only in the testing overlay (behind VITE_MIRA_MONITOR_DEBUG).
   assert.equal(screens.match(/lastSetScore/g)?.length, 4, 'prop type, default, overlay condition, overlay prop');

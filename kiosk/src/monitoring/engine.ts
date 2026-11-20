@@ -75,6 +75,12 @@ export function isReliable(p: Prediction, config: MonitorConfig): boolean {
   );
 }
 
+// Paused (rest between sets): no streak and no notice; windows are not used.
+// Standing still while resting must never lead to a reminder.
+export function pauseMonitor(state: MonitorState): MonitorState {
+  return { ...state, ...noStreak, noticeSinceMs: null };
+}
+
 export function step(
   state: MonitorState,
   event: MonitorEvent,

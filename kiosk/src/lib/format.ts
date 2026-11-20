@@ -6,7 +6,8 @@ function plural(count: number, one: string, many: string): string {
 
 // "2 sets × 5 repetitions" from the session's prescription snapshot.
 export function dose(exercise: KioskSessionExercise): string {
-  return `${plural(exercise.prescribedSets, 'set', 'sets')} × ${plural(exercise.prescribedRepetitions, 'repetition', 'repetitions')}`;
+  const base = `${plural(exercise.prescribedSets, 'set', 'sets')} × ${plural(exercise.prescribedRepetitions, 'repetition', 'repetitions')}`;
+  return exercise.prescribedRestSeconds > 0 ? `${base} · ${exercise.prescribedRestSeconds} s rest` : base;
 }
 
 // "10:24 AM" for the header clock.

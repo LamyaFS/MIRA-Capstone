@@ -32,8 +32,8 @@ export interface Exercise {
 export interface Assignment {
   id: string; // route parameter only, never displayed
   sets: number;
-  repetitions: number;
-  frequency: string;
+  repetitions: number; // per set
+  restSeconds: number; // between sets (0 = no rest)
   therapistInstructions: string | null;
   assignedAt: string;
   exercise: Exercise | null; // null if the exercise is no longer active

@@ -1,12 +1,16 @@
-// Prescribed sets and repetitions as two tiles (preparation and countdown).
+// Prescribed sets, repetitions per set and rest between sets (preparation and
+// countdown). The rest tile is shown only when the therapist set a rest.
 
 import type { KioskSessionExercise } from '../types';
 import { Icon } from './Icon';
 
 export function DoseTiles({ exercise, compact = false }: { exercise: KioskSessionExercise; compact?: boolean }) {
   const tiles = [
-    { icon: 'dumbbell' as const, label: 'Sets', value: exercise.prescribedSets },
-    { icon: 'repeat' as const, label: 'Repetitions', value: exercise.prescribedRepetitions },
+    { icon: 'dumbbell' as const, label: 'Sets', value: String(exercise.prescribedSets) },
+    { icon: 'repeat' as const, label: 'Reps per set', value: String(exercise.prescribedRepetitions) },
+    ...(exercise.prescribedRestSeconds > 0
+      ? [{ icon: 'pause' as const, label: 'Rest between sets', value: `${exercise.prescribedRestSeconds} s` }]
+      : []),
   ];
   return (
     <div className={`dose-tiles ${compact ? 'dose-tiles-compact' : ''}`}>
