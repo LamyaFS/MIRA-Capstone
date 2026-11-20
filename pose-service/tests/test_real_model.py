@@ -1,5 +1,5 @@
 """Optional: runs only when MIRA_MODEL_PATH points at the real checkpoint
-(e.g. C:\\Users\\lamya\\Downloads\\kivo_stgcn_classifier_yolo12.pt)."""
+(e.g. C:\\path\\to\\kivo_stgcn_classifier_yolo12.pt)."""
 
 import os
 import unittest

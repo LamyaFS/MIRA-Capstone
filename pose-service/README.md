@@ -75,7 +75,7 @@ if its metadata or weights do not match the network.
 Optional real-model test (skipped unless the variable is set):
 
 ```
-set MIRA_MODEL_PATH=C:\Users\lamya\Downloads\kivo_stgcn_classifier_yolo12.pt
+set MIRA_MODEL_PATH=C:\path\to\kivo_stgcn_classifier_yolo12.pt
 .venv\Scripts\python -I -B -m unittest discover -s tests -t .
 ```
 

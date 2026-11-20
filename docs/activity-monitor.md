@@ -104,7 +104,7 @@ walking into position.
 
 ## Model
 
-- File: configured path (not in git), e.g. `C:\Users\lamya\Downloads\kivo_stgcn_classifier_yolo12.pt`.
+- File: configured path (not in git), e.g. `C:\path\to\kivo_stgcn_classifier_yolo12.pt`.
 - SHA-256 must equal `c74227d2fe43d4abaf439c8fa845d1366bfb559907cc50770b66536aec1a9833`, or the service refuses to start.
 - ST-GCN, 12 joints (YOLO COCO keypoints 5–16), 3 channels, 300 frames, classes `Es1`–`Es5`.
 - Preprocessing (training order): Y flipped to "Y up", gaps filled over time,
