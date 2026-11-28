@@ -3,6 +3,11 @@
 > Status: built behind a kiosk feature flag, **OFF by default**. Not clinically
 > validated. Evaluated offline on KIMORE recordings (see Evaluation); **not yet
 > tested with the live camera** (see Open risks).
+>
+> **For the demo this 4 s reminder stays off.** The wrong-exercise warning comes
+> from the **exercise check per bout of 5 repetitions** and the **stall check**
+> (`docs/scoring.md`). When this reminder is on, it goes through the same warning
+> gate: at most one warning per 20 s, never two for the same bout.
 
 ```
 Kinect v2 -> YOLO11-pose (17 keypoints) + depth -> 3D (12 joints)        [pose-service: kinect_yolo source]
@@ -66,7 +71,7 @@ configured kiosk origin; the `Host` must be the loopback address. Read-only.
 | `mirrorCheck` | `pending`, `passed` or `failed` (see Mirror check). The kiosk acts on predictions only when `passed`. Missing = `pending`. |
 | `reps` | Running repetition counters per exercise (counts, signals, phases, limits, epoch), updated on every frame. Numbers only. See `docs/rep-counting.md`. |
 
-`GET /v1/score/<E1..E5>/<from>/<to>` — score one set (service seconds; see `docs/scoring.md`). `/v1/health` gains `scoring` and `frameTime` (service time of the newest frame).
+`GET /v1/bout/<E1..E5>/<from>/<to>` — exercise check + score of one bout; `GET /v1/check/<E1..E5>/<from>/<to>` — exercise check only (the stall check). Service seconds; see `docs/scoring.md`. `/v1/health` gains `scoring`, `exerciseCheck` and `frameTime` (service time of the newest frame).
 
 **Never sent:** coordinates, images, video or any identity. Nothing is stored by default.
 
@@ -121,7 +126,7 @@ walking into position.
 | `VITE_MIRA_MONITOR_DEBUG` | `false` | **Testing only** (works in production builds, so never for patients): overlay on the live exercise screen with the model's label, confidence, motion, visibility and why a window does not count. |
 | `VITE_MIRA_REP_COUNTING_ENABLED` | `false` | Camera repetition counting (docs/rep-counting.md); manual taps stay as fallback and corrections. |
 | `VITE_MIRA_REP_SPOKEN_COUNT` | `false` | Speak camera-counted repetitions ("one, two…"); needs the line above. |
-| `VITE_MIRA_SCORING_ENABLED` | `false` | AI movement-quality score per set for the therapist (docs/scoring.md). |
+| `VITE_MIRA_BOUTS_ENABLED` | `false` | Bouts of 5 repetitions: exercise check (warning), stall check, and the AI movement-quality score for the therapist (docs/scoring.md). Replaces `VITE_MIRA_SCORING_ENABLED`. |
 | `VITE_MIRA_MONITOR_MIN_CONFIDENCE` | `0.95` | Top probability needed for a window to count. |
 | `VITE_MIRA_MONITOR_MISMATCH_SECONDS` | `5` | Consecutive mismatch time before a reminder. |
 | `VITE_MIRA_MONITOR_MIN_MISMATCH_WINDOWS` | `3` | And at least this many mismatching windows. |

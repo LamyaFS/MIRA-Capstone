@@ -38,7 +38,7 @@ function optionalCount(value: unknown): number | null | undefined {
   return value;
 }
 
-// The fields of the session actions (record_set_score has its own list).
+// The fields of the session actions (record_bout_score has its own list).
 export const SESSION_KEYS = ["action", "session_id", "sequence_number", "sets_completed", "repetitions_completed"] as const;
 
 export function validateKioskRequest(body: Record<string, unknown>): ValidationResult {
@@ -83,11 +83,13 @@ export function validateKioskRequest(body: Record<string, unknown>): ValidationR
   };
 }
 
-// ---------------------------------------------------------------- record_set_score
-// One movement-quality result per set (AI estimate) for the robot's OWN session
-// (public.kiosk_record_set_score re-checks everything). TS is computed by the
+// ---------------------------------------------------------------- record_bout_score
+// One exercise check + movement-quality result per BOUT (5 repetitions; AI
+// estimate) for the robot's OWN session (public.kiosk_record_bout_score
+// re-checks everything, including bout <= prescribed repetitions / 5 and that
+// the detected exercise is not the assigned one). TS is computed by the
 // database (PO + CF) and is never accepted from the robot.
-export const RECORD_SET_SCORE = "record_set_score";
+export const RECORD_BOUT_SCORE = "record_bout_score";
 export const NOT_SCORED_REASONS = [
   "too_short",
   "too_long",
@@ -96,59 +98,79 @@ export const NOT_SCORED_REASONS = [
   "different_exercise",
   "unavailable",
 ] as const;
-export const SET_SCORE_KEYS = [
-  "action", "session_id", "sequence_number", "set_number", "scored",
-  "po", "cf", "chunks", "long_set", "model_sha256", "reason",
+export const EXERCISE_CODES = ["E1", "E2", "E3", "E4", "E5"] as const;
+export const BOUT_SCORE_KEYS = [
+  "action", "session_id", "sequence_number", "set_number", "bout_number", "scored",
+  "po", "cf", "model_sha256", "reason", "detected_exercise",
 ] as const;
 
-export interface SetScoreRequest {
-  action: typeof RECORD_SET_SCORE;
+export interface BoutScoreRequest {
+  action: typeof RECORD_BOUT_SCORE;
   sessionId: string;
   sequenceNumber: number;
   setNumber: number;
+  boutNumber: number;
   scored: boolean;
   po: number | null;
   cf: number | null;
-  chunks: number | null;
-  longSet: boolean;
   modelSha256: string | null;
   reason: string | null;
+  detectedExercise: string | null;
 }
 
 const inRange = (v: unknown, min: number, max: number): v is number =>
   typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
 const isInt = (v: unknown, min: number, max: number): v is number => inRange(v, min, max) && Number.isInteger(v);
+const absent = (v: unknown) => v === undefined || v === null;
 
-export function validateSetScoreRequest(
+export function validateBoutScoreRequest(
   body: Record<string, unknown>,
-): { ok: true; request: SetScoreRequest } | { ok: false; code: "invalid_request" | "invalid_score" } {
-  if (body.action !== RECORD_SET_SCORE) return { ok: false, code: "invalid_request" };
-  if (Object.keys(body).some((key) => !(SET_SCORE_KEYS as readonly string[]).includes(key))) {
+): { ok: true; request: BoutScoreRequest } | { ok: false; code: "invalid_request" | "invalid_score" } {
+  if (body.action !== RECORD_BOUT_SCORE) return { ok: false, code: "invalid_request" };
+  if (Object.keys(body).some((key) => !(BOUT_SCORE_KEYS as readonly string[]).includes(key))) {
     return { ok: false, code: "invalid_request" };
   }
   if (typeof body.session_id !== "string" || !UUID_PATTERN.test(body.session_id)) return { ok: false, code: "invalid_request" };
-  if (!isInt(body.sequence_number, 1, 1000) || !isInt(body.set_number, 1, 20) || typeof body.scored !== "boolean") {
+  if (!isInt(body.sequence_number, 1, 1000) || !isInt(body.set_number, 1, 20) || !isInt(body.bout_number, 1, 20)
+    || typeof body.scored !== "boolean") {
     return { ok: false, code: "invalid_request" };
   }
-  const base = { action: RECORD_SET_SCORE, sessionId: body.session_id, sequenceNumber: body.sequence_number, setNumber: body.set_number } as const;
+  const base = {
+    action: RECORD_BOUT_SCORE,
+    sessionId: body.session_id,
+    sequenceNumber: body.sequence_number,
+    setNumber: body.set_number,
+    boutNumber: body.bout_number,
+  } as const;
   if (body.scored) {
     const sha = body.model_sha256;
-    if (!inRange(body.po, 0, 15) || !inRange(body.cf, 0, 35) || !isInt(body.chunks, 1, 10)
+    if (!inRange(body.po, 0, 15) || !inRange(body.cf, 0, 35)
       || typeof sha !== "string" || !/^[0-9a-f]{64}$/.test(sha)
-      || (body.long_set !== undefined && typeof body.long_set !== "boolean")
-      || (body.reason !== undefined && body.reason !== null)) {
+      || !absent(body.reason) || !absent(body.detected_exercise)) {
       return { ok: false, code: "invalid_score" };
     }
     return {
       ok: true,
-      request: { ...base, scored: true, po: body.po, cf: body.cf, chunks: body.chunks, longSet: body.long_set === true, modelSha256: sha, reason: null },
+      request: { ...base, scored: true, po: body.po, cf: body.cf, modelSha256: sha, reason: null, detectedExercise: null },
     };
   }
   const reason = body.reason;
-  const nothingElse = ["po", "cf", "chunks", "model_sha256"].every((k) => body[k] === undefined || body[k] === null)
-    && (body.long_set === undefined || body.long_set === false);
+  const nothingElse = ["po", "cf", "model_sha256"].every((k) => absent(body[k]));
   if (typeof reason !== "string" || !(NOT_SCORED_REASONS as readonly string[]).includes(reason) || !nothingElse) {
     return { ok: false, code: "invalid_score" };
   }
-  return { ok: true, request: { ...base, scored: false, po: null, cf: null, chunks: null, longSet: false, modelSha256: null, reason } };
+  // The detected exercise comes with "different_exercise", and only with it.
+  const detected = body.detected_exercise;
+  if (reason === "different_exercise"
+    ? typeof detected !== "string" || !(EXERCISE_CODES as readonly string[]).includes(detected)
+    : !absent(detected)) {
+    return { ok: false, code: "invalid_score" };
+  }
+  return {
+    ok: true,
+    request: {
+      ...base, scored: false, po: null, cf: null, modelSha256: null, reason,
+      detectedExercise: reason === "different_exercise" ? (detected as string) : null,
+    },
+  };
 }

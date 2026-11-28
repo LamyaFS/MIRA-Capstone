@@ -292,15 +292,17 @@ test('wiring: live exercise screen only; flag off means nothing runs', () => {
   const screens = source('../components/ExerciseScreens.tsx');
   assert.equal(screens.match(/useActivityMonitor\(/g)?.length, 1, 'only the live exercise screen');
   // Paused during the rest between sets.
-  assert.match(screens, /useActivityMonitor\(exercise, \{ paused: resting \}\)/);
+  assert.match(screens, /useActivityMonitor\(exercise, \{ paused: resting, gate \}\)/);
   assert.match(source('useActivityMonitor.ts'), /if \(pausedRef\.current\) \{\s*stateRef\.current = pauseMonitor\(stateRef\.current\);/);
   assert.match(source('useActivityMonitor.ts'), /if \(prediction && !pausedRef\.current\)/);
   assert.match(source('useActivityMonitor.ts'), /if \(paused\) speech\.stop\(\);/);
-  assert.match(screens, /<MonitorNotice text=\{monitor\.notice\} \/>/);
+  assert.match(screens, /<MonitorNotice text=\{monitor\.notice \?\? boutNotice\?\.text \?\? null\} \/>/);
+  // Reminders go through the screen's shared warning gate (bouts.ts).
+  assert.match(source('useActivityMonitor.ts'), /if \(gateRef\.current && !gateRef\.current\.allow\(now, now\)\) return;/);
   assert.match(screens, /import\.meta\.env\.DEV && monitor\.simulation \?/);
   // The debug overlay is behind a build-time flag check (left out of builds without it).
-  assert.match(screens, /import\.meta\.env\.VITE_MIRA_MONITOR_DEBUG === 'true' && \(monitor\.debug \|\| camera\.debug \|\| lastSetScore\) \?/);
-  assert.equal(screens.match(/<MonitorDebugOverlay /g)?.length, 1);
+  assert.match(screens, /import\.meta\.env\.VITE_MIRA_MONITOR_DEBUG === 'true' && \(monitor\.debug \|\| camera\.debug \|\| lastBout \|\| lastStall\) \?/);
+  assert.equal(screens.match(/<MonitorDebugOverlay\b/g)?.length, 1);
   const hook = source('useActivityMonitor.ts');
   assert.match(hook, /if \(!config\.enabled \|\| !feed\) return;/, 'no polling when disabled');
   assert.match(hook, /config\.enabled && !useSimulation \? createHttpFeed/, 'no feed when disabled');

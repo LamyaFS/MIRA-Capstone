@@ -1,5 +1,6 @@
-"""Local read-only feed: GET /v1/health, GET /v1/prediction and
-GET /v1/score/<E1..E5>/<from>/<to> (score one set; service times in seconds).
+"""Local read-only feed: GET /v1/health, GET /v1/prediction,
+GET /v1/bout/<E1..E5>/<from>/<to> (exercise check + score of one bout) and
+GET /v1/check/<E1..E5>/<from>/<to> (exercise check only). Service times in seconds.
 
 Request checks (same approach as the network agent):
 1. The Host header must be the loopback address and port we listen on.
@@ -20,8 +21,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .config import Config
 
 
-# /v1/score/E5/123.40/158.90: exercise, set start and end in service seconds.
-SCORE_PATH = re.compile(r"/v1/score/(E[1-5])/(\d{1,7}(?:\.\d{1,3})?)/(\d{1,7}(?:\.\d{1,3})?)")
+# /v1/bout/E5/123.40/158.90: exercise, bout start and end in service seconds.
+ANALYSIS_PATH = re.compile(r"/v1/(bout|check)/(E[1-5])/(\d{1,7}(?:\.\d{1,3})?)/(\d{1,7}(?:\.\d{1,3})?)")
+ANALYSIS_WAIT_SECONDS = 15.0  # a bout and a stall check may overlap: wait, then 429
 
 
 class LatestMessage:
@@ -55,11 +57,11 @@ class FeedServer(ThreadingHTTPServer):
     allow_reuse_address = False
 
     def __init__(self, config: Config, latest: LatestMessage, health: Callable[[], dict], port: int | None = None,
-                 scorer=None):
+                 analyzer=None):
         self.config = config
         self.latest = latest
         self.health = health
-        self.scorer = scorer  # scoring.SetScorer or None (scoring off)
+        self.analyzer = analyzer  # scoring.BoutAnalyzer or None (no analysis)
         super().__init__((config.listen_host, config.listen_port if port is None else port), FeedHandler)
         bound = self.server_address[1]
         self.allowed_hosts = {f"127.0.0.1:{bound}", f"localhost:{bound}"}
@@ -101,25 +103,29 @@ class FeedHandler(BaseHTTPRequestHandler):
         if self.path == "/v1/prediction":
             message = self.server.latest.get()
             return self._reply(200, message) if message is not None else self._reply(204, None)
-        score = SCORE_PATH.fullmatch(self.path)
-        if score:
-            return self._score(score.group(1), float(score.group(2)), float(score.group(3)))
-        if self.path.startswith("/v1/score/"):
+        analysis = ANALYSIS_PATH.fullmatch(self.path)
+        if analysis:
+            kind, code = analysis.group(1), analysis.group(2)
+            return self._analyse(kind, code, float(analysis.group(3)), float(analysis.group(4)))
+        if self.path.startswith(("/v1/bout/", "/v1/check/")):
             return self._reply(400, {"code": "invalid_request"})
         return self._reply(404, {"code": "not_found"})
 
-    def _score(self, code: str, t_from: float, t_to: float) -> None:
-        scorer = self.server.scorer
-        if scorer is None:
-            return self._reply(200, {"v": 1, "exercise": code, "scored": False, "reason": "unavailable"})
+    def _analyse(self, kind: str, code: str, t_from: float, t_to: float) -> None:
         if t_to <= t_from:
             return self._reply(400, {"code": "invalid_request"})
-        if not scorer.lock.acquire(blocking=False):
-            return self._reply(429, {"code": "busy"})  # one set at a time
+        analyzer = self.server.analyzer
+        if analyzer is None:
+            none = {"result": "unavailable", "detected": None, "confidence": None}
+            return self._reply(200, {"v": 2, "exercise": code, **none, "reason": "unavailable"} if kind == "check"
+                               else {"v": 2, "exercise": code, "check": none, "scored": False, "reason": "unavailable"})
+        if not analyzer.lock.acquire(timeout=ANALYSIS_WAIT_SECONDS):
+            return self._reply(429, {"code": "busy"})  # one analysis at a time
         try:
-            return self._reply(200, scorer.score(code, t_from, t_to))
+            run = analyzer.bout if kind == "bout" else analyzer.check
+            return self._reply(200, run(code, t_from, t_to))
         finally:
-            scorer.lock.release()
+            analyzer.lock.release()
 
     def do_POST(self) -> None:
         self._reply(405, {"code": "method_not_allowed"})

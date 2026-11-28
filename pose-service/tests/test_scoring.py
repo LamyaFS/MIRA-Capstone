@@ -1,5 +1,5 @@
-"""Set scoring: frame buffer, gates, chunking, long sets, endpoint, config and
-model loading. The scoring models are replaced by fakes here; the optional
+"""Bout analysis: frame buffer, gates, exercise check, score, endpoints, config
+and model loading. The scoring models are replaced by fakes here; the optional
 real-model test runs only when MIRA_SCORING_MODEL_DIR is set."""
 
 import http.client
@@ -13,9 +13,7 @@ import numpy as np
 
 from pose_service.config import Config, ConfigError, load_config
 from pose_service.model import ModelError
-from pose_service.reps import RepCounters
-from pose_service.scoring import (DEFAULT_SHA256, FrameBuffer, ScoringSettings, SetScorer, chunk_bounds,
-                                  load_scoring_models)
+from pose_service.scoring import DEFAULT_SHA256, BoutAnalyzer, FrameBuffer, ScoringSettings, load_scoring_models
 from pose_service.server import FeedServer, LatestMessage
 from pose_service.sources import PoseFrame
 from tests.helpers import temp_dir
@@ -23,6 +21,9 @@ from tests.rep_motion import frames, reps_profile
 
 SETTINGS = ScoringSettings(enabled=True, model_dir="/opt/mira/models/scoring")
 E5_INDEX = 4
+SQUAT = lambda seq: np.eye(5)[E5_INDEX] * 0.97  # noqa: E731
+ARM_LIFT = lambda seq: np.array([0.95, 0.01, 0.01, 0.01, 0.02])  # noqa: E731
+UNSURE = lambda seq: np.array([0.85, 0.0, 0.0, 0.0, 0.15])  # noqa: E731
 
 
 class FakeModels:
@@ -41,103 +42,97 @@ class FakeModels:
 
 
 def run_squats(n_reps, rep_seconds=2.5, pause_seconds=1.0, persons=None, missing=None, fps=30.0):
-    """Feed n squats into a buffer and the repetition counters; returns (buffer, counters, t_from, t_to)."""
-    buffer, counters = FrameBuffer(), RepCounters(epoch="test")
+    """Feed n squats into a buffer; returns (buffer, t_from, t_to)."""
+    buffer = FrameBuffer()
     amplitude, seconds = reps_profile(n_reps, rep_seconds=rep_seconds, pause_seconds=pause_seconds)
     for frame in frames("E5", amplitude, seconds, fps=fps, persons=persons, missing=missing):
         buffer.add(frame)
-        counters.observe(frame)
-    return buffer, counters, 0.5, seconds - 0.5
+    return buffer, 0.5, seconds - 0.5
 
 
-def scorer(buffer, counters=None, activity=None, models=None, settings=SETTINGS):
+def analyzer(buffer, activity=SQUAT, models=None, scoring=True):
     models = models or FakeModels()
-    return SetScorer(buffer, settings, models.predictors(), activity,
-                     counters.completed_between if counters else None), models
+    return BoutAnalyzer(buffer, SETTINGS, models.predictors() if scoring else None, activity), models
 
 
-class Chunks(unittest.TestCase):
-    def test_chunk_bounds_split_at_repetition_ends(self):
-        reps = [float(t) for t in range(1, 11)]  # 10 repetitions ending at 1..10 s
-        self.assertEqual(chunk_bounds(0.0, 12.0, reps, 5), [(0.0, 5.0), (5.0, 12.0)])
-        reps15 = [float(t) for t in range(1, 16)]
-        self.assertEqual(chunk_bounds(0.0, 16.0, reps15, 5), [(0.0, 5.0), (5.0, 10.0), (10.0, 16.0)])
-        self.assertEqual(len(chunk_bounds(0.0, 8.0, [float(t) for t in range(1, 8)], 5)), 2, "7 reps: at least 2 chunks")
-
-    def test_five_reps_scored_whole(self):
-        buffer, counters, a, b = run_squats(5)
-        result, models = scorer(buffer, counters)[0].score("E5", a, b), None
+class Bout(unittest.TestCase):
+    def test_a_matching_bout_is_checked_then_scored_once(self):
+        buffer, a, b = run_squats(5)
+        s, models = analyzer(buffer)
+        result = s.bout("E5", a, b)
+        self.assertEqual(result["check"], {"result": "match", "detected": "E5", "confidence": 0.97})
         self.assertTrue(result["scored"])
-        self.assertEqual((result["chunks"], result["reps"], result["longSet"]), (1, 5, False))
         self.assertEqual((result["po"], result["cf"], result["ts"]), (1.0, 2.0, 3.0))
         self.assertEqual(result["modelSha256"], DEFAULT_SHA256["E5"])
-
-    def test_six_reps_still_whole(self):
-        buffer, counters, a, b = run_squats(6)
-        self.assertEqual(scorer(buffer, counters)[0].score("E5", a, b)["chunks"], 1)
-
-    def test_ten_reps_two_chunks_and_the_mean(self):
-        buffer, counters, a, b = run_squats(10)
-        s, models = scorer(buffer, counters)
-        result = s.score("E5", a, b)
-        self.assertEqual((result["chunks"], result["reps"], result["longSet"]), (2, 10, False))
-        self.assertEqual(len(models.calls), 2)
-        self.assertEqual((result["po"], result["cf"], result["ts"]), (1.5, 3.0, 4.5), "mean of (1, 2) and (2, 4)")
-
-    def test_fifteen_reps_three_chunks(self):
-        buffer, counters, a, b = run_squats(15)
-        self.assertEqual(scorer(buffer, counters)[0].score("E5", a, b)["chunks"], 3)
-
-    def test_no_repetition_times_long_set_flag(self):
-        buffer, _, a, b = run_squats(10)  # about 37 s, scored without the counters
-        result = scorer(buffer, None)[0].score("E5", a, b)
-        self.assertEqual((result["scored"], result["chunks"], result["reps"], result["longSet"]), (True, 1, None, True))
-        short, _, a2, b2 = run_squats(5)  # about 20 s: not a long set
-        self.assertFalse(scorer(short, None)[0].score("E5", a2, b2)["longSet"])
+        self.assertEqual(len(models.calls), 1, "one bout, one model call: no chunks")
+        self.assertEqual(set(result), {"v", "exercise", "check", "scored", "po", "cf", "ts", "modelSha256"})
 
     def test_model_input_is_300_frames_in_the_kimore_frame(self):
-        buffer, counters, a, b = run_squats(5)
-        s, models = scorer(buffer, counters)
-        s.score("E5", a, b)
+        buffer, a, b = run_squats(5)
+        s, models = analyzer(buffer)
+        s.bout("E5", a, b)
         seq = models.calls[0]
         self.assertEqual(seq.shape, (300, 12, 3))
         self.assertTrue(np.isfinite(seq).all())
         self.assertTrue((seq[:, 6, 1] > seq[:, 10, 1]).all(), "Y up: hips above ankles")
         self.assertTrue((seq[:, 1, 0] > seq[:, 0, 0]).all(), "the person's right at +X (KIMORE)")
 
+    def test_another_exercise_is_not_scored_and_names_it(self):
+        buffer, a, b = run_squats(5)
+        s, models = analyzer(buffer, activity=ARM_LIFT)
+        result = s.bout("E5", a, b)
+        self.assertEqual((result["scored"], result["reason"]), (False, "different_exercise"))
+        self.assertEqual(result["check"], {"result": "different_exercise", "detected": "E1", "confidence": 0.95})
+        self.assertEqual(models.calls, [], "never scored")
+
+    def test_not_sure_is_still_scored(self):
+        buffer, a, b = run_squats(5)
+        result = analyzer(buffer, activity=UNSURE)[0].bout("E5", a, b)
+        self.assertEqual(result["check"]["result"], "uncertain")
+        self.assertTrue(result["scored"])
+
+    def test_scoring_off_still_checks(self):
+        buffer, a, b = run_squats(5)
+        result = analyzer(buffer, activity=ARM_LIFT, scoring=False)[0].bout("E5", a, b)
+        self.assertEqual(result["reason"], "different_exercise")
+        result = analyzer(buffer, scoring=False)[0].bout("E5", a, b)
+        self.assertEqual((result["scored"], result["reason"], result["check"]["result"]), (False, "unavailable", "match"))
+
 
 class NotScored(unittest.TestCase):
     def test_too_short_and_too_long(self):
-        buffer, counters, _, _ = run_squats(5)
-        s = scorer(buffer, counters)[0]
-        self.assertEqual(s.score("E5", 1.0, 3.5)["reason"], "too_short")
-        self.assertEqual(s.score("E5", 1.0, 200.0)["reason"], "too_long")
+        buffer, _, _ = run_squats(5)
+        s = analyzer(buffer)[0]
+        self.assertEqual(s.bout("E5", 1.0, 3.5)["reason"], "too_short")
+        self.assertEqual(s.bout("E5", 1.0, 200.0)["reason"], "too_long")
+        self.assertEqual(s.bout("E5", 1.0, 3.5)["check"]["result"], "unavailable")
 
     def test_outside_the_buffer_is_unavailable(self):
-        buffer, counters, _, b = run_squats(5)
-        self.assertEqual(scorer(buffer, counters)[0].score("E5", -60.0, b)["reason"], "unavailable")
+        buffer, _, b = run_squats(5)
+        self.assertEqual(analyzer(buffer)[0].bout("E5", -60.0, b)["reason"], "unavailable")
 
     def test_two_people(self):
-        buffer, counters, a, b = run_squats(5, persons=lambda t: 2 if int(t) % 4 == 0 else 1)
-        self.assertEqual(scorer(buffer, counters)[0].score("E5", a, b)["reason"], "two_people")
+        buffer, a, b = run_squats(5, persons=lambda t: 2 if int(t) % 4 == 0 else 1)
+        self.assertEqual(analyzer(buffer)[0].bout("E5", a, b)["reason"], "two_people")
 
     def test_not_visible(self):
-        buffer, counters, a, b = run_squats(5, missing=lambda t: (13, 14) if int(t) % 2 == 0 else ())
-        self.assertEqual(scorer(buffer, counters)[0].score("E5", a, b)["reason"], "not_visible")
+        buffer, a, b = run_squats(5, missing=lambda t: (13, 14) if int(t) % 2 == 0 else ())
+        self.assertEqual(analyzer(buffer)[0].bout("E5", a, b)["reason"], "not_visible")
 
-    def test_different_exercise_needs_confidence(self):
-        buffer, counters, a, b = run_squats(5)
-        arm_lift = lambda seq: np.array([0.95, 0.01, 0.01, 0.01, 0.02])  # noqa: E731
-        self.assertEqual(scorer(buffer, counters, activity=arm_lift)[0].score("E5", a, b)["reason"], "different_exercise")
-        unsure = lambda seq: np.array([0.85, 0.0, 0.0, 0.0, 0.15])  # noqa: E731
-        self.assertTrue(scorer(buffer, counters, activity=unsure)[0].score("E5", a, b)["scored"])
-        squat = lambda seq: np.eye(5)[E5_INDEX]  # noqa: E731
-        self.assertTrue(scorer(buffer, counters, activity=squat)[0].score("E5", a, b)["scored"])
 
-    def test_scoring_off(self):
-        buffer, counters, a, b = run_squats(5)
-        off = SetScorer(buffer, SETTINGS, None, None, None)
-        self.assertEqual(off.score("E5", a, b), {"v": 1, "exercise": "E5", "scored": False, "reason": "unavailable"})
+class Check(unittest.TestCase):
+    def test_check_only_never_scores(self):
+        buffer, a, b = run_squats(5)
+        s, models = analyzer(buffer, activity=ARM_LIFT)
+        self.assertEqual(s.check("E5", a, a + 12.0),
+                         {"v": 2, "exercise": "E5", "result": "different_exercise", "detected": "E1", "confidence": 0.95})
+        self.assertEqual(models.calls, [])
+        self.assertEqual(analyzer(buffer)[0].check("E5", a, b)["result"], "match")
+
+    def test_check_gates_give_a_reason(self):
+        buffer, _, _ = run_squats(5)
+        out = analyzer(buffer)[0].check("E5", 1.0, 2.0)
+        self.assertEqual((out["result"], out["reason"]), ("unavailable", "too_short"))
 
 
 class Buffer(unittest.TestCase):
@@ -155,9 +150,10 @@ class Buffer(unittest.TestCase):
 
 class Endpoint(unittest.TestCase):
     def setUp(self):
-        buffer, counters, self.a, self.b = run_squats(5)
-        self.scorer, _ = scorer(buffer, counters)
-        self.server = FeedServer(Config(model_path="x"), LatestMessage(), lambda: {"ok": True}, port=0, scorer=self.scorer)
+        buffer, self.a, self.b = run_squats(5)
+        self.analyzer, _ = analyzer(buffer)
+        self.server = FeedServer(Config(model_path="x"), LatestMessage(), lambda: {"ok": True}, port=0,
+                                 analyzer=self.analyzer)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -166,33 +162,46 @@ class Endpoint(unittest.TestCase):
         self.server.server_close()
 
     def get(self, path, headers=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         conn.request("GET", path, headers={"Host": f"127.0.0.1:{self.port}", "X-MIRA-Agent": "1", **(headers or {})})
         response = conn.getresponse()
         body = response.read()
         conn.close()
         return response.status, (json.loads(body) if body else None)
 
-    def test_score_a_set(self):
-        status, body = self.get(f"/v1/score/E5/{self.a:.3f}/{self.b:.3f}")
+    def test_bout_and_check(self):
+        status, body = self.get(f"/v1/bout/E5/{self.a:.3f}/{self.b:.3f}")
         self.assertEqual(status, 200)
         self.assertTrue(body["scored"])
-        self.assertEqual(set(body), {"v", "exercise", "scored", "po", "cf", "ts", "chunks", "reps", "longSet", "modelSha256"})
+        self.assertEqual(body["check"]["result"], "match")
+        status, body = self.get(f"/v1/check/E5/{self.a:.3f}/{self.b:.3f}")
+        self.assertEqual((status, body["result"]), (200, "match"))
+        self.assertNotIn("po", body)
 
     def test_bad_requests(self):
-        for path in ("/v1/score/E6/1/5", "/v1/score/E5/abc/5", "/v1/score/E5/5/1", "/v1/score/E5/1",
-                     "/v1/score/E5/1/5?x=1", "/v1/score/E5/-1/5"):
+        for path in ("/v1/bout/E6/1/5", "/v1/bout/E5/abc/5", "/v1/bout/E5/5/1", "/v1/bout/E5/1",
+                     "/v1/bout/E5/1/5?x=1", "/v1/bout/E5/-1/5", "/v1/check/E5/5/1", "/v1/check/E0/1/5"):
             with self.subTest(path=path):
                 self.assertEqual(self.get(path)[0], 400)
-        self.assertEqual(self.get(f"/v1/score/E5/{self.a}/{self.b}", {"X-MIRA-Agent": "0"})[0], 403)
-        self.assertEqual(self.get(f"/v1/score/E5/{self.a}/{self.b}", {"Origin": "http://evil.example"})[0], 403)
+        self.assertEqual(self.get("/v1/score/E5/1/5")[0], 404, "the old per-set route is gone")
+        self.assertEqual(self.get(f"/v1/bout/E5/{self.a}/{self.b}", {"X-MIRA-Agent": "0"})[0], 403)
+        self.assertEqual(self.get(f"/v1/bout/E5/{self.a}/{self.b}", {"Origin": "http://evil.example"})[0], 403)
 
-    def test_one_set_at_a_time(self):
-        self.scorer.lock.acquire()
+    def test_one_analysis_at_a_time(self):
+        import pose_service.server as server_module
+        wait = server_module.ANALYSIS_WAIT_SECONDS
+        server_module.ANALYSIS_WAIT_SECONDS = 0.2
+        self.analyzer.lock.acquire()
         try:
-            self.assertEqual(self.get(f"/v1/score/E5/{self.a:.3f}/{self.b:.3f}")[0], 429)
+            self.assertEqual(self.get(f"/v1/bout/E5/{self.a:.3f}/{self.b:.3f}")[0], 429)
         finally:
-            self.scorer.lock.release()
+            self.analyzer.lock.release()
+            server_module.ANALYSIS_WAIT_SECONDS = wait
+
+    def test_no_analyzer(self):
+        self.server.analyzer = None
+        status, body = self.get(f"/v1/bout/E5/{self.a:.3f}/{self.b:.3f}")
+        self.assertEqual((status, body["scored"], body["reason"]), (200, False, "unavailable"))
 
 
 class Settings(unittest.TestCase):
@@ -233,18 +242,15 @@ MODEL_DIR = os.environ.get("MIRA_SCORING_MODEL_DIR")
 
 @unittest.skipUnless(MODEL_DIR, "set MIRA_SCORING_MODEL_DIR to run the real scoring models")
 class RealModels(unittest.TestCase):
-    def test_real_models_score_a_synthetic_squat_set(self):
+    def test_real_models_score_a_synthetic_squat_bout(self):
         predictors = load_scoring_models(ScoringSettings(enabled=True, model_dir=MODEL_DIR))
-        buffer, counters, a, b = run_squats(5)
-        s = SetScorer(buffer, SETTINGS, predictors, None, counters.completed_between)
-        first, second = s.score("E5", a, b), s.score("E5", a, b)
+        buffer, a, b = run_squats(5)
+        s = BoutAnalyzer(buffer, SETTINGS, predictors, None)
+        first, second = s.bout("E5", a, b), s.bout("E5", a, b)
         self.assertTrue(first["scored"])
-        self.assertEqual(first, second, "the same set scores the same")
+        self.assertEqual(first, second, "the same bout scores the same")
         self.assertTrue(0 <= first["po"] <= 15 and 0 <= first["cf"] <= 35)
         self.assertAlmostEqual(first["ts"], first["po"] + first["cf"], places=6)
-        ten, counters10, a10, b10 = run_squats(10)
-        chunked = SetScorer(ten, SETTINGS, predictors, None, counters10.completed_between).score("E5", a10, b10)
-        self.assertEqual(chunked["chunks"], 2)
 
 
 if __name__ == "__main__":

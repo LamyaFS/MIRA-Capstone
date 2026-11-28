@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { browserSpeechEngine, SpokenGuidanceController } from '../speech/spokenGuidance';
+import type { WarningGate } from './bouts';
 import type { MonitorConfig } from './config';
 import {
   INITIAL_STATE,
@@ -58,12 +59,16 @@ interface ExerciseRef {
 
 // options.paused: the rest between sets. While paused the monitor ignores
 // windows, keeps no streak, hides the notice and stays silent.
+// options.gate: the screen's shared warning gate (bouts.ts). A reminder the gate
+// refuses (another warning less than 20 s ago) is neither shown nor spoken.
 export function useActivityMonitor(
   exercise: ExerciseRef,
-  options: { paused?: boolean } = {},
+  options: { paused?: boolean; gate?: WarningGate } = {},
   configOverride?: MonitorConfig,
 ): ActivityMonitor {
   const paused = options.paused === true;
+  const gateRef = useRef(options.gate);
+  const [shownNoticeSince, setShownNoticeSince] = useState<number | null>(null);
   const pausedRef = useRef(paused);
   const [config] = useState(() => configOverride ?? monitorConfig());
   const useSimulation = import.meta.env.DEV && config.enabled && config.simulated;
@@ -96,7 +101,11 @@ export function useActivityMonitor(
     const apply = (result: { state: MonitorState; remind: boolean }) => {
       stateRef.current = result.state;
       setState(result.state);
-      if (result.remind) speech.speak([reminderText(exercise.name)]);
+      if (!result.remind) return;
+      const now = Date.now();
+      if (gateRef.current && !gateRef.current.allow(now, now)) return; // another warning just now
+      setShownNoticeSince(result.state.noticeSinceMs);
+      speech.speak([reminderText(exercise.name)]);
     };
     const timer = window.setInterval(() => {
       if (pausedRef.current) {
@@ -162,7 +171,7 @@ export function useActivityMonitor(
 
   return {
     status: state.status,
-    notice: state.noticeSinceMs !== null ? reminderText(exercise.name) : null,
+    notice: state.noticeSinceMs !== null && state.noticeSinceMs === shownNoticeSince ? reminderText(exercise.name) : null,
     simulation,
     debug,
   };

@@ -32,6 +32,7 @@ export interface CameraRepsDebug {
   limit: RepLimit | null;
   counter: number | null; // the service's running counter
   thisSet: number | null; // counter increase since this set's baseline
+  motion: number | null; // latest window motion (torso lengths/s), for the stall check
 }
 
 export interface CameraReps {
@@ -39,6 +40,9 @@ export interface CameraReps {
   spokenCount: boolean;
   source: CountSource | 'off';
   rebaseline: () => void; // call when a new set starts
+  // Latest window motion (torso lengths/s) while one person is visible and the
+  // feed is fresh; null otherwise. Used by the stall check.
+  motion: number | null;
   debug: CameraRepsDebug | null;
 }
 
@@ -57,9 +61,10 @@ export function useCameraReps(
   const stateRef = useRef<CameraRepsState>(INITIAL_CAMERA_STATE);
   const countingRef = useRef(counting);
   const callbackRef = useRef(onRepetitions);
-  const [view, setView] = useState<{ source: CountSource; debug: CameraRepsDebug | null }>({
+  const [view, setView] = useState<{ source: CountSource; debug: CameraRepsDebug | null; motion: number | null }>({
     source: 'manual',
     debug: null,
+    motion: null,
   });
 
   useEffect(() => {
@@ -84,6 +89,7 @@ export function useCameraReps(
           const s = result.state;
           setView({
             source: sourceAt(s, now),
+            motion: prediction && prediction.visible && prediction.persons === 1 ? prediction.motion : null,
             debug: {
               code,
               signal: reps ? reps.signals[code] : null,
@@ -91,12 +97,13 @@ export function useCameraReps(
               limit: reps ? reps.limits[code] : null,
               counter: s.lastCount,
               thisSet: s.lastCount !== null && s.setStartCount !== null ? s.lastCount - s.setStartCount : null,
+              motion: prediction ? prediction.motion : null,
             },
           });
         })
         .catch(() => {
           // Unreachable: only time passes; the source turns manual once stale.
-          setView((v) => ({ ...v, source: sourceAt(stateRef.current, Date.now()) }));
+          setView((v) => ({ ...v, source: sourceAt(stateRef.current, Date.now()), motion: null }));
         })
         .finally(() => {
           inFlight = false;
@@ -109,6 +116,13 @@ export function useCameraReps(
     stateRef.current = rebaseline(stateRef.current);
   }, []);
 
-  if (!enabled) return { enabled: false, spokenCount: false, source: 'off', rebaseline: rebase, debug: null };
-  return { enabled: true, spokenCount: config.spokenCount, source: view.source, rebaseline: rebase, debug: view.debug };
+  if (!enabled) return { enabled: false, spokenCount: false, source: 'off', rebaseline: rebase, motion: null, debug: null };
+  return {
+    enabled: true,
+    spokenCount: config.spokenCount,
+    source: view.source,
+    rebaseline: rebase,
+    motion: view.source === 'camera' ? view.motion : null,
+    debug: view.debug,
+  };
 }

@@ -22,6 +22,7 @@ import { InfoNote } from '@/components/ui/InfoNote';
 import { ResourceState } from '@/components/ui/ResourceState';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { useActiveExercises, useTherapistAssignment } from '@/hooks/therapist';
+import { MULTIPLES_OF_FIVE_HINT } from '@/lib/boutScores';
 import { DEFAULT_DOSE, DOSE_LIMITS, DOSE_PRESETS, type DosePresetKey, presetFor } from '@/lib/dose';
 import { createPrescription, replacePrescription, validatePrescription } from '@/services/therapistActions';
 import { colors, spacing, typography } from '@/theme';
@@ -136,6 +137,7 @@ export default function PrescriptionEditorScreen() {
           />
         </View>
       </View>
+      <InfoNote message={MULTIPLES_OF_FIVE_HINT} />
       <AppTextInput
         label={`Rest between sets, seconds (${DOSE_LIMITS.restSeconds.min}–${DOSE_LIMITS.restSeconds.max})`}
         value={rest}
