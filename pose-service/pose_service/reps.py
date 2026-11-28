@@ -189,8 +189,7 @@ class RepCounter:
         self.rule = rule
         self.gap_reset_seconds = gap_reset_seconds
         self.count = 0
-        # Service times (frame t) at which recent repetitions completed: used to
-        # split long sets into ~5-repetition chunks for scoring.
+        # Service times (frame t) at which recent repetitions completed.
         self.completed_at: deque[float] = deque(maxlen=256)
         self.value: float | None = None  # smoothed signal
         self.phase = "waiting"  # waiting | rest | active | gap

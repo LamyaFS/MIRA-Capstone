@@ -16,7 +16,7 @@ from .feed import Predictor
 from .kinect_yolo import KinectYoloSource
 from .mirror import MirrorCheck
 from .reps import RepCounters
-from .scoring import FrameBuffer, SetScorer, activity_probabilities, load_scoring_models
+from .scoring import BoutAnalyzer, FrameBuffer, activity_probabilities, load_scoring_models
 from .model import ModelError, load_model
 from .server import FeedServer, LatestMessage
 from .service import Pipeline
@@ -63,15 +63,16 @@ def main(argv: list[str] | None = None) -> int:
         return {"ok": not failure, "modelSha256": model.sha256, "source": source.name,
                 "mirrorCheck": mirror.state, "mirrorReason": mirror.reason,
                 "fps": stats.get("fps"), "inferMs": stats.get("inferMs"),
-                "scoring": scorer is not None,
-                # Service time of the newest frame (seconds): the kiosk maps set start/end with it.
-                "frameTime": frames.latest_time() if frames is not None else None}
+                "scoring": analyzer.scoring, "exerciseCheck": True,
+                # Service time of the newest frame (seconds): the kiosk maps bout start/end with it.
+                "frameTime": frames.latest_time()}
 
     reps = RepCounters(config.reps, flip_x=config.flip_x)
-    frames = FrameBuffer() if predictors else None
-    scorer = (SetScorer(frames, config.scoring, predictors, activity_probabilities(model), reps.completed_between,
-                        flip_x=config.flip_x) if frames is not None else None)
-    server = FeedServer(config, latest, health, scorer=scorer)
+    # Always on: the exercise check per bout needs only the activity model; the
+    # scoring models are optional ([scoring] enabled).
+    frames = FrameBuffer()
+    analyzer = BoutAnalyzer(frames, config.scoring, predictors, activity_probabilities(model), flip_x=config.flip_x)
+    server = FeedServer(config, latest, health, analyzer=analyzer)
     pipeline = Pipeline(source, buffer, Predictor(model, config.window_seconds, config.flip_x), latest, mirror,
                         on_error, reps, frames)
     pipeline.start()

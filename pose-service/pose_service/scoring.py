@@ -1,23 +1,27 @@
-"""Movement-quality scoring per set with the KIMORE scoring models (AI estimate).
+"""Exercise check and movement-quality score per bout (AI estimate).
 
-Models: one TorchScript ensemble per exercise (EndToEnd5FoldEnsemble, 5 folds,
-CPU). Input raw_xyz (N, 300, 12, 3): the 12 joints (COCO 5-16) in the KIMORE
-camera frame, Y up, the person's right at +X. Normalisation, velocities, bones,
-angles and range of motion are computed INSIDE the model; we only resample each
-set (or chunk) to 300 frames. Output [PO 0-15, CF 0-35, TS = PO + CF].
+A bout is 5 counted repetitions. After each bout the kiosk asks for
+GET /v1/bout/<E>/<from>/<to>; this module then
+
+1. checks the frames (too short or too long, outside the buffer, more than one
+   person, person not visible enough),
+2. runs the activity model on the whole bout (resampled to 300 frames): another
+   exercise at >= 0.9 means "different exercise", and the bout is not scored,
+3. otherwise scores it with that exercise's scoring model.
+
+GET /v1/check/<E>/<from>/<to> runs only steps 1-2 (the kiosk's stall check:
+12 s of movement without a counted repetition).
+
+Scoring models: one TorchScript ensemble per exercise (EndToEnd5FoldEnsemble,
+5 folds, CPU). Input raw_xyz (N, 300, 12, 3): the 12 joints (COCO 5-16) in the
+KIMORE camera frame, Y up, the person's right at +X. Normalisation, velocities,
+bones, angles and range of motion are computed INSIDE the model; we only
+resample the bout to 300 frames. Output [PO 0-15, CF 0-35, TS = PO + CF].
+KIMORE recordings are bouts of about 5 repetitions, which is why bouts are 5.
 Accuracy (5-fold, subject-independent, KIMORE): MAE 4.3-5.5 / 50, R2 0.43-0.65.
 
-A set is scored from the in-memory frame buffer (never written to disk) and is
-"not scored" with a reason when it is too short or too long, the person is not
-visible enough, more than one person is in view, or the activity model, run on
-the whole set, says it was a different exercise (>= 0.9).
-
-KIMORE recordings are bouts of about 5 repetitions. When the repetition counter
-saw more than 6 repetitions in a set, the set is split at repetition boundaries
-into chunks of about 5, each chunk is scored, and the set score is their mean.
-Without repetition times a set longer than KIMORE's bouts for that exercise
-(90th percentile of the KIMORE Testing durations) is scored whole and flagged
-"long set". Only numbers leave this module.
+Frames stay in memory (200 s) and are never written to disk. Only numbers
+leave this module.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -48,14 +52,14 @@ DEFAULT_SHA256 = {
     "E5": "636d388ea6f8d5ca99a42ae0207be2274dcb23139af563a7afb6a7f8ce5b5d7a",
 }
 REASONS = ("too_short", "too_long", "not_visible", "two_people", "different_exercise", "unavailable")
+# Exercise check: same exercise, another exercise (>= threshold), not sure, or no check possible.
+CHECK_RESULTS = ("match", "different_exercise", "uncertain", "unavailable")
 PO_MAX, CF_MAX = 15.0, 35.0
-# KIMORE Testing recording durations, 90th percentile per exercise (seconds).
-KIMORE_BOUT_P90_SECONDS = {"E1": 36.0, "E2": 44.0, "E3": 43.0, "E4": 44.0, "E5": 25.0}
 
 
 @dataclass(frozen=True)
 class ScoringSettings:
-    enabled: bool = False
+    enabled: bool = False  # the scoring models; the exercise check needs only the activity model
     model_dir: str = ""
     sha256: Mapping[str, str] = field(default_factory=lambda: dict(DEFAULT_SHA256))
     min_seconds: float = 3.0
@@ -64,12 +68,6 @@ class ScoringSettings:
     min_joint_fraction: float = 0.8
     max_multi_person_fraction: float = 0.05
     other_exercise_confidence: float = 0.9
-    chunk_above_reps: int = 6  # more repetitions than this: split into chunks
-    chunk_target_reps: int = 5  # about this many repetitions per chunk (KIMORE bouts)
-    # Without repetition times, sets longer than this are flagged "long set".
-    long_set_seconds: Mapping[str, float] = field(default_factory=lambda: dict(KIMORE_BOUT_P90_SECONDS))
-    min_chunk_seconds: float = 3.0
-    min_chunk_frames: int = 30
 
 
 # ---------------------------------------------------------------- frame buffer
@@ -130,96 +128,89 @@ def load_scoring_models(settings: ScoringSettings) -> dict[str, Predict]:
     return predictors
 
 
-# ---------------------------------------------------------------- set scorer
-def chunk_bounds(t_from: float, t_to: float, reps: Sequence[float], target: int) -> list[tuple[float, float]]:
-    """Split [t_from, t_to] at repetition boundaries into chunks of about `target`
-    repetitions (at least 2 chunks); the last chunk runs to t_to."""
-    n = len(reps)
-    chunks = max(2, round(n / target))
-    edges = [t_from]
-    for k in range(1, chunks):
-        edges.append(reps[round(k * n / chunks) - 1])  # end of the last repetition of chunk k
-    edges.append(t_to)
-    return list(zip(edges[:-1], edges[1:]))
+# ---------------------------------------------------------------- bout analysis
+NO_CHECK = {"result": "unavailable", "detected": None, "confidence": None}
 
 
-class SetScorer:
+class BoutAnalyzer:
     def __init__(self, buffer: FrameBuffer, settings: ScoringSettings,
                  predictors: Mapping[str, Predict] | None,
                  activity: Callable[[np.ndarray], np.ndarray] | None,
-                 rep_times: Callable[[str, float, float], list[float]] | None,
                  flip_x: bool = False):
         self.buffer = buffer
         self.settings = settings
-        self.predictors = predictors
+        self.predictors = predictors  # None: scoring off (the exercise check still runs)
         self.activity = activity  # filled (T, 12, 3) model-frame sequence -> 5 probabilities
-        self.rep_times = rep_times
         self.flip_x = flip_x
-        self.lock = threading.Lock()  # one scoring at a time
+        self.lock = threading.Lock()  # one analysis at a time
 
-    @staticmethod
-    def _not_scored(code: str, reason: str) -> dict:
-        return {"v": 1, "exercise": code, "scored": False, "reason": reason}
+    @property
+    def scoring(self) -> bool:
+        return bool(self.predictors)
 
-    def score(self, code: str, t_from: float, t_to: float) -> dict:
+    def _sequence(self, t_from: float, t_to: float) -> tuple[np.ndarray | None, str | None]:
+        """The filled model-frame sequence for [t_from, t_to], or why there is none."""
         s = self.settings
-        if not self.predictors or code not in self.predictors:
-            return self._not_scored(code, "unavailable")
         duration = t_to - t_from
         if duration < s.min_seconds:
-            return self._not_scored(code, "too_short")
+            return None, "too_short"
         if duration > s.max_seconds:
-            return self._not_scored(code, "too_long")
+            return None, "too_long"
         frames, covered = self.buffer.between(t_from, t_to)
         if not covered:
-            return self._not_scored(code, "unavailable")  # outside the buffer (e.g. service restarted)
+            return None, "unavailable"  # outside the buffer (e.g. service restarted)
         if len(frames) < s.min_frames:
-            return self._not_scored(code, "too_short")
+            return None, "too_short"
         if sum(f.persons > 1 for f in frames) / len(frames) > s.max_multi_person_fraction:
-            return self._not_scored(code, "two_people")
+            return None, "two_people"
         seq = frames_to_sequence([f.joints if f.persons == 1 else {} for f in frames], self.flip_x)
         if np.isfinite(seq).all(axis=2).mean(axis=0).min() < s.min_joint_fraction:
-            return self._not_scored(code, "not_visible")
+            return None, "not_visible"
         try:
-            seq = fill_gaps(seq)
+            return fill_gaps(seq), None
         except PreprocessError:
-            return self._not_scored(code, "not_visible")
-        if self.activity is not None:
-            probs = self.activity(seq)
-            top = int(np.argmax(probs))
-            if EXERCISES[top] != code and float(probs[top]) >= s.other_exercise_confidence:
-                return self._not_scored(code, "different_exercise")
+            return None, "not_visible"
 
-        times = np.array([f.t for f in frames])
-        reps = self.rep_times(code, t_from, t_to) if self.rep_times else []
-        long_set = False
-        scores: list[tuple[float, float]] = []
-        if len(reps) > s.chunk_above_reps:
-            for a, b in chunk_bounds(t_from, t_to, reps, s.chunk_target_reps):
-                mask = (times >= a) & (times <= b)
-                if b - a < s.min_chunk_seconds or mask.sum() < s.min_chunk_frames:
-                    continue
-                scores.append(self.predictors[code](resample_sequence(seq[mask], TARGET_FRAMES)))
-        if not scores:
-            long_set = not reps and duration > s.long_set_seconds[code]
-            scores.append(self.predictors[code](resample_sequence(seq, TARGET_FRAMES)))
+    def _check(self, code: str, seq: np.ndarray) -> dict:
+        if self.activity is None:
+            return dict(NO_CHECK)
+        probs = self.activity(seq)
+        top = int(np.argmax(probs))
+        confidence = round(float(probs[top]), 3)
+        detected = EXERCISES[top]
+        if detected == code:
+            result = "match"
+        elif confidence >= self.settings.other_exercise_confidence:
+            result = "different_exercise"
+        else:
+            result = "uncertain"
+        return {"result": result, "detected": detected, "confidence": confidence}
 
-        po = round(min(max(float(np.mean([p for p, _ in scores])), 0.0), PO_MAX), 1)
-        cf = round(min(max(float(np.mean([c for _, c in scores])), 0.0), CF_MAX), 1)
-        return {
-            "v": 1,
-            "exercise": code,
-            "scored": True,
-            "po": po,
-            "cf": cf,
-            "ts": round(po + cf, 1),
-            "chunks": len(scores),
-            "reps": len(reps) if reps else None,
-            "longSet": long_set,
-            "modelSha256": s.sha256[code].lower(),
-        }
+    def check(self, code: str, t_from: float, t_to: float) -> dict:
+        """The exercise check only (the kiosk's stall check)."""
+        seq, reason = self._sequence(t_from, t_to)
+        if seq is None:
+            return {"v": 2, "exercise": code, **NO_CHECK, "reason": reason}
+        return {"v": 2, "exercise": code, **self._check(code, seq)}
+
+    def bout(self, code: str, t_from: float, t_to: float) -> dict:
+        """The exercise check, then the score (unless it was another exercise)."""
+        seq, reason = self._sequence(t_from, t_to)
+        if seq is None:
+            return {"v": 2, "exercise": code, "check": dict(NO_CHECK), "scored": False, "reason": reason}
+        check = self._check(code, seq)
+        out = {"v": 2, "exercise": code, "check": check}
+        if check["result"] == "different_exercise":
+            return {**out, "scored": False, "reason": "different_exercise"}
+        if not self.predictors or code not in self.predictors:
+            return {**out, "scored": False, "reason": "unavailable"}
+        po, cf = self.predictors[code](resample_sequence(seq, TARGET_FRAMES))
+        po = round(min(max(po, 0.0), PO_MAX), 1)
+        cf = round(min(max(cf, 0.0), CF_MAX), 1)
+        return {**out, "scored": True, "po": po, "cf": cf, "ts": round(po + cf, 1),
+                "modelSha256": self.settings.sha256[code].lower()}
 
 
 def activity_probabilities(model) -> Callable[[np.ndarray], np.ndarray]:
-    """The activity model on a whole set (normalize, then resample: its training order)."""
+    """The activity model on a whole bout (normalize, then resample: its training order)."""
     return lambda seq: model.probabilities(to_model_input(seq, order="train"))[0]
