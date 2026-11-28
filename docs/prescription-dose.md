@@ -63,7 +63,11 @@ Code:
 **During the rest** (on `release/presentation`):
 - the wrong-exercise reminder is **paused**: no windows used, no streak, no banner, silent;
 - camera repetitions **aren't counted**;
-- for movement-quality scoring, the next set **starts when the rest ends**, so the rest is never part of a set.
+- for the bouts of 5 repetitions (exercise check and score, `docs/scoring.md`), the next set **starts when the rest ends**, so the rest is never part of a bout.
+
+**Multiples of 5:** the editor shows *"Tip: use multiples of 5. Every 5 repetitions
+are scored together; leftover repetitions aren't scored."* It's a hint only; any
+1–30 is still accepted.
 
 All live cues are spoken by one controller, in this order: "…ten. Set complete.
 Tap Complete Set when you're ready." → "Rest for 30 seconds." → "Next set."

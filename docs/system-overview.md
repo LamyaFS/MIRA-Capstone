@@ -10,7 +10,8 @@
 | `feat/robot-link` | QR robot linking, "MIRA is ready" home, linked session start, Expo SDK 58 |
 | `feat/activity-monitor` | Live exercise recognition: pose service (Jetson), kiosk reminder banner and voice |
 | `feat/rep-counting` | Rule-based camera repetition counting, with corrections and an optional spoken count |
-| `feat/scoring` | Per-set movement-quality score (AI estimate) for the therapist, from the KIMORE scoring models |
+| `feat/scoring` | Movement-quality score (AI estimate) for the therapist, from the KIMORE scoring models |
+| `feat/bouts` | Every 5 repetitions = one bout: exercise check (warning), stall check, one score per bout |
 | `feat/prescription-dose` | Therapist-set dose per exercise: sets 1–5, reps 1–30, rest 0–180 s; rest timer on the robot |
 | `release/presentation` | All of the above merged, with the live exercise screen combined |
 
@@ -178,8 +179,11 @@ exercise plan for that session (`get_my_active_kiosk_session`).
    - **After each set except the last,** a **rest countdown** with the therapist's
      rest time and **Skip rest**. MIRA says "Rest for 30 seconds", then "Next set".
    - **During the rest,** nothing is counted and the wrong-exercise reminder is paused.
-   - **Scoring:** with `VITE_MIRA_SCORING_ENABLED`, each finished set is scored in the
-     background for the therapist (`docs/scoring.md`).
+   - **Bouts:** with `VITE_MIRA_BOUTS_ENABLED`, every 5 counted repetitions are one bout.
+     Each bout is checked in the background (another exercise: a calm warning on
+     screen and by voice, not scored) and otherwise scored for the therapist. If the
+     camera counts nothing for 12 s while the person moves, the last 12 s are checked
+     too. At most one warning per 20 s (`docs/scoring.md`).
 5. **Skip:** skipping the last open exercise returns to the overview, which
    offers **Finish Session**. It no longer completes the session automatically.
 6. **Finish Session** → `complete_session` → summary → **Finish**. The robot then
@@ -261,7 +265,7 @@ changes counts, results or the session.
 | `devices` | Robots (`device_code`, name, active), each with its own kiosk account |
 | `rehab_sessions` | Sessions: `pending → active → completed`, or `cancelled` |
 | `session_exercises` | Snapshot of the plan per session (sets, reps, rest), with status and saved sets and repetitions |
-| `set_scores` | **AI estimate per set** (PO / CF / TS, or why it wasn't scored). Written only by the robot for its own session; read only by the patient's therapists. |
+| `bout_scores` | **AI estimate per bout of 5 repetitions** (PO / CF / TS, or why it wasn't scored, with the exercise it looked like). Written only by the robot for its own session; read only by the patient's therapists. |
 | `scores`, `feedback` | Older AI tables; **nothing writes to them** |
 | `therapist_notes` | Private therapist notes |
 | `session_pairings`, `pairing_attempts` | 6-digit codes (HMAC only) and rate limiting |
@@ -332,7 +336,7 @@ features means every suite passed on `release/presentation` (20 Nov 2026).
 | Kinect + YOLO camera source | ✅ | ✅ tests without hardware only | n/a | ❌ not run on hardware |
 | Camera repetition counting | ✅ behind a flag, off | ✅ synthetic tests; KIMORE threshold/sanity analysis (no rep labels in KIMORE) | n/a (on the robot) | ❌ labelled Jetson test pending |
 | Therapist-set dose + rest timer | ✅ | ✅ pgTAP, integration, kiosk, mobile | ❌ **migration + `manage-prescription` pending** | ❌ |
-| Movement-quality score per set (AI estimate) | ✅ behind a flag, off | ✅ incl. the real models; pipeline matches the notebook on 74 KIMORE recordings | ❌ **migration + `kiosk-session` pending** | ❌ Jetson test pending |
+| Exercise check + movement-quality score per bout of 5 (AI estimate) | ✅ behind a flag, off | ✅ incl. the real models; pipeline matches the notebook on 74 KIMORE recordings | ❌ **migration + `kiosk-session` pending** | ❌ Jetson test pending |
 | Session schedule + robot arrival flow | ❌ **planned** (approved plan, phases 1–4 first) | — | — | — |
 | ROS2 bridge (go to patient, return to dock) | ❌ **planned** | — | — | — |
 | 6-digit code removal | ❌ **not started** (after a full QR session passes live) | — | — | — |
@@ -378,7 +382,7 @@ features means every suite passed on `release/presentation` (20 Nov 2026).
 | Wi-Fi | `jetson/network-agent/` (README has the API and security model); `kiosk/src/network/`; `kiosk/src/components/WifiSettings.tsx` |
 | Live recognition | `pose-service/` (README); `kiosk/src/monitoring/`; `docs/activity-monitor.md` |
 | Repetition counting | `pose-service/pose_service/reps.py`; `kiosk/src/monitoring/cameraReps.ts`, `useCameraReps.ts`; `docs/rep-counting.md` |
-| Scoring per set | `pose-service/pose_service/scoring.py`; `supabase/migrations/20261120120000_set_scores.sql`; `kiosk/src/monitoring/setScoring.ts`; `mobile/src/components/therapist/SetScoresList.tsx`; `docs/scoring.md` |
+| Bouts (check + score) | `pose-service/pose_service/scoring.py`; `supabase/migrations/20261120120000_bout_scores.sql`; `kiosk/src/monitoring/bouts.ts`, `boutAnalysis.ts`; `mobile/src/components/therapist/BoutScoresList.tsx`; `docs/scoring.md` |
 | Dose and rest | `supabase/migrations/20261117120000_prescription_dose.sql`; `mobile/app/therapist/prescription-editor.tsx`; `kiosk/src/execution/restBetweenSets.ts`; `docs/prescription-dose.md` |
 | Live exercise screen (combined) | `kiosk/src/components/ExerciseScreens.tsx` (`ExecuteScreen`); `kiosk/src/execution/liveCues.ts` |
 | Speech | `kiosk/src/speech/spokenGuidance.ts` |
