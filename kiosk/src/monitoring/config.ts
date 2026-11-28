@@ -11,7 +11,7 @@ export interface MonitorConfig {
   simulated: boolean; // development builds only
   repCounting: boolean; // camera repetition counting (VITE_MIRA_REP_COUNTING_ENABLED)
   spokenCount: boolean; // say "one, two, three..." for camera-counted repetitions
-  scoring: boolean; // AI movement-quality score per set, for the therapist (VITE_MIRA_SCORING_ENABLED)
+  bouts: boolean; // exercise check + AI score per bout of 5 repetitions (VITE_MIRA_BOUTS_ENABLED)
   debug: boolean; // TESTING ONLY: on-screen overlay with the live predictions (any build)
   feedUrl: string;
   minConfidence: number;
@@ -30,7 +30,7 @@ export interface MonitorEnv {
   simulated?: string;
   repCounting?: string;
   spokenCount?: string;
-  scoring?: string;
+  bouts?: string;
   debug?: string;
   url?: string;
   minConfidence?: string;
@@ -57,7 +57,7 @@ export function readMonitorConfig(env: MonitorEnv): MonitorConfig {
     // Independent of `enabled` (the wrong-exercise reminder): both read the same local feed.
     repCounting: env.repCounting === 'true',
     spokenCount: env.repCounting === 'true' && env.spokenCount === 'true',
-    scoring: env.scoring === 'true',
+    bouts: env.bouts === 'true',
     debug: env.debug === 'true',
     feedUrl: env.url && isLoopbackUrl(env.url) ? env.url.replace(/\/+$/, '') : DEFAULT_FEED_URL,
     // 0.95: from the KIMORE window evaluation (fewest false reminders).

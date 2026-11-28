@@ -18,7 +18,20 @@ import { afterSetComplete, formatRest, secondsLeft } from '../execution/restBetw
 import { dose, exerciseTitle } from '../lib/format';
 import { instructionSteps } from '../lib/videoMedia';
 import { SET_COMPLETE_TEXT } from '../monitoring/cameraReps';
-import type { SetScoreResult } from '../monitoring/setScoring';
+import { analyzeBout, checkExercise, type BoutResult, type ExerciseCheck } from '../monitoring/boutAnalysis';
+import {
+  boutWarningText,
+  holdExpired,
+  observeRepetitions,
+  stallCheckDue,
+  startBouts,
+  STALL_MS,
+  WarningGate,
+  type Bout,
+  type BoutTracker,
+  type HeldWarning,
+} from '../monitoring/bouts';
+import { monitorConfig } from '../monitoring/env';
 import { useActivityMonitor } from '../monitoring/useActivityMonitor';
 import { useCameraReps } from '../monitoring/useCameraReps';
 import type { KioskSessionExercise } from '../types';
@@ -233,10 +246,10 @@ function DevProgressControls({
 interface ExecuteProps extends Position, SecondaryActions {
   exercise: KioskSessionExercise;
   error: string | null;
-  // Movement-quality scoring (VITE_MIRA_SCORING_ENABLED): called after each
-  // Complete Set with the set's time span; the runner scores it in the background.
-  onSetComplete?: (setNumber: number, startMs: number, endMs: number) => void;
-  lastSetScore?: SetScoreResult | null; // debug overlay only (testing)
+  // Bouts (VITE_MIRA_BOUTS_ENABLED; monitoring/bouts.ts): called with each
+  // analysed bout of 5 repetitions; the runner saves it for the therapist.
+  onBoutResult?: (bout: Bout, result: BoutResult) => void;
+  lastBout?: { bout: Bout; result: BoutResult } | null; // debug overlay only (testing)
   // `source` is shown on the results screen only; it is never sent to the server.
   onComplete: (values: { setsCompleted: number; repetitionsCompleted: number }, source: ProgressSource) => void;
 }
@@ -250,8 +263,8 @@ export function ExecuteScreen({
   onComplete,
   onSkip,
   onEnd,
-  onSetComplete,
-  lastSetScore = null,
+  onBoutResult,
+  lastBout = null,
 }: ExecuteProps) {
   const [progress, dispatch] = useReducer(
     progressReducer,
@@ -270,7 +283,10 @@ export function ExecuteScreen({
   // Wrong-exercise reminder (off unless VITE_MIRA_MONITOR_ENABLED=true). Display
   // only: it never changes counts, results or the session. Paused during the
   // rest, so standing still between sets never triggers a reminder.
-  const monitor = useActivityMonitor(exercise, { paused: resting });
+  // ONE gate for every wrong-exercise warning on this screen (bout check, stall
+  // check, 4 s reminder): at most one per 20 s, none twice for the same bout.
+  const [gate] = useState(() => new WarningGate());
+  const monitor = useActivityMonitor(exercise, { paused: resting, gate });
 
   // ONE speech controller for every live cue: rest, "Next set", the spoken
   // count and the set-complete prompt (two controllers would cut each other off).
@@ -291,6 +307,65 @@ export function ExecuteScreen({
     progressRef.current = progress;
   });
 
+  // Bouts: every 5 counted repetitions of a set (camera or taps). A set runs
+  // from the start of the live screen (set 1) or the END OF THE REST (later
+  // sets); the rest is never part of a bout, and leftover repetitions are not
+  // analysed. Each bout is checked and scored in the background, one at a time;
+  // a later correction never changes a bout already sent.
+  const boutsOn = onBoutResult !== undefined;
+  const [boutConfig] = useState(() => monitorConfig());
+  const trackerRef = useRef<BoutTracker>(startBouts(1, 0));
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const mountedRef = useRef(false);
+  const heldRef = useRef<HeldWarning | null>(null);
+  const [boutNotice, setBoutNotice] = useState<{ text: string; sinceMs: number } | null>(null);
+  const stallRef = useRef<{ lastCheckMs: number | null; inFlight: boolean }>({ lastCheckMs: null, inFlight: false });
+  const [lastStall, setLastStall] = useState<ExerciseCheck | null>(null); // debug overlay only
+  useEffect(() => {
+    mountedRef.current = true;
+    trackerRef.current = startBouts(progressRef.current.currentSet, Date.now());
+    return () => {
+      mountedRef.current = false; // results still reach the runner; no warning after leaving
+    };
+  }, []);
+
+  // A wrong-exercise warning, if the gate allows it: held until the next
+  // counted repetition, Complete Set or rest start (at most 8 s).
+  const holdWarning = useCallback(
+    (spanStartMs: number) => {
+      const now = Date.now();
+      if (!mountedRef.current || heldRef.current || !gate.allow(now, spanStartMs)) return;
+      heldRef.current = { text: boutWarningText(exercise.name), sinceMs: now };
+    },
+    [gate, exercise.name],
+  );
+  // Shows a held warning and returns it, to be spoken first.
+  const releaseWarning = useCallback((): string[] => {
+    const held = heldRef.current;
+    if (!held) return [];
+    heldRef.current = null;
+    setBoutNotice({ text: held.text, sinceMs: Date.now() });
+    return [held.text];
+  }, []);
+
+  const sendBout = (bout: Bout) => {
+    const report = onBoutResult;
+    if (!report) return;
+    queueRef.current = queueRef.current
+      .then(async () => {
+        const result = await analyzeBout(boutConfig.feedUrl, exercise, bout.startMs, bout.endMs);
+        report(bout, result);
+        if (result.check.result === 'different_exercise') holdWarning(bout.startMs);
+      })
+      .catch(() => undefined); // never affects the session
+  };
+  const trackBouts = (next: ExerciseProgress) => {
+    if (!boutsOn) return;
+    const observed = observeRepetitions(trackerRef.current, next.repetitionsInSet, Date.now());
+    trackerRef.current = observed.tracker;
+    observed.bouts.forEach(sendBout);
+  };
+
   const camera = useCameraReps(exercise, !done && !reached && !resting, (n) => {
     const before = progressRef.current;
     let next = before;
@@ -300,9 +375,11 @@ export function ExecuteScreen({
     for (let i = 0; i < added; i++) dispatch({ type: 'repetition' });
     progressRef.current = next;
     setUsedCamera(true);
+    trackBouts(next);
     const said = repetitionCues(next, spokenRef.current);
     if (said.prompted) promptedSetRef.current = next.currentSet;
-    if (said.cues.length > 0) cues.speak(said.cues);
+    const spoken = [...releaseWarning(), ...said.cues]; // a held warning goes first
+    if (spoken.length > 0) cues.speak(spoken);
   });
   useEffect(() => {
     spokenRef.current = camera.spokenCount;
@@ -315,30 +392,28 @@ export function ExecuteScreen({
     cues.speak([SET_COMPLETE_TEXT]);
   }, [camera.enabled, done, reached, progress.currentSet, cues]);
 
-  // Set boundaries for movement-quality scoring: a set runs from the start of
-  // the live screen (set 1) or the END OF THE REST (later sets) to its Complete
-  // Set tap. The rest is never part of a set.
-  const setStartRef = useRef(0);
-  useEffect(() => {
-    setStartRef.current = Date.now();
-  }, []);
-
   const handleEvent = (event: ProgressEvent) => {
     const next = progressReducer(progress, event);
     if (next === progress) return; // not accepted: nothing happens
     if (camera.enabled && (event.type === 'repetition' || event.type === 'repetition_undo')) setCorrected(true);
     dispatch(event);
+    if (event.type === 'repetition' || event.type === 'repetition_undo') {
+      trackBouts(next);
+      const held = event.type === 'repetition' ? releaseWarning() : [];
+      if (held.length > 0) cues.speak(held);
+      return;
+    }
     if (event.type !== 'set_complete') return;
     const now = Date.now();
-    onSetComplete?.(progress.currentSet, setStartRef.current, now); // scored in the background, during the rest
-    setStartRef.current = now; // replaced by the end of the rest when there is one
+    trackerRef.current = startBouts(next.currentSet, now); // leftovers dropped; restarted at the end of the rest
+    stallRef.current.lastCheckMs = null;
     camera.rebaseline(); // the next set counts from its own start
     const after = afterSetComplete(next, exercise.prescribedRestSeconds);
     if (after.kind === 'rest') {
       setNowMs(now);
       setRest({ endsAtMs: now + after.seconds * 1000 });
     }
-    const said = setCompleteCues(after);
+    const said = [...releaseWarning(), ...setCompleteCues(after)];
     if (said.length > 0) cues.speak(said);
   };
   const countSource: ProgressSource = usedCamera ? (corrected ? 'camera-corrected' : 'camera') : 'manual-development';
@@ -346,9 +421,56 @@ export function ExecuteScreen({
 
   const endRest = useCallback(() => {
     setRest(null);
-    setStartRef.current = Date.now(); // the next set starts now (scoring boundary)
+    trackerRef.current = startBouts(progressRef.current.currentSet, Date.now()); // the next set starts now
+    stallRef.current.lastCheckMs = null;
     cues.speak([...REST_END_CUES]);
   }, [cues]);
+
+  // Every 500 ms (bouts on): release a warning held for 8 s, hide the notice
+  // after its time, and run the stall check (camera counting, moving, no
+  // repetition for 12 s: check those 12 s; another exercise -> warning).
+  const liveRef = useRef({ counting: false, cameraCounting: false, motion: null as number | null });
+  useEffect(() => {
+    liveRef.current = {
+      counting: !done && !reached && !resting,
+      cameraCounting: camera.enabled && camera.source === 'camera',
+      motion: camera.motion,
+    };
+  });
+  useEffect(() => {
+    if (!boutsOn) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      if (holdExpired(heldRef.current, now)) cues.speak(releaseWarning());
+      setBoutNotice((n) => (n && now - n.sinceMs >= boutConfig.noticeMs ? null : n));
+      const stall = stallRef.current;
+      const live = liveRef.current;
+      const due = stallCheckDue({
+        nowMs: now,
+        lastProgressMs: trackerRef.current.lastProgressMs,
+        lastCheckMs: stall.lastCheckMs,
+        counting: live.counting,
+        cameraCounting: live.cameraCounting,
+        motion: live.motion,
+        minMotion: boutConfig.minMotion,
+        inFlight: stall.inFlight,
+      });
+      if (!due) return;
+      stall.inFlight = true;
+      stall.lastCheckMs = now;
+      const spanStartMs = trackerRef.current.startMs; // the bout in progress
+      void checkExercise(boutConfig.feedUrl, exercise, now - STALL_MS, now)
+        .then((check) => {
+          if (!mountedRef.current) return;
+          setLastStall(check);
+          if (check.result === 'different_exercise') holdWarning(spanStartMs);
+        })
+        .finally(() => {
+          stall.inFlight = false;
+        });
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [boutsOn, boutConfig, cues, exercise, holdWarning, releaseWarning]);
 
   useEffect(() => {
     if (!rest) return;
@@ -365,12 +487,18 @@ export function ExecuteScreen({
 
   return (
     <main className="screen exec">
-      <MonitorNotice text={monitor.notice} />
+      <MonitorNotice text={monitor.notice ?? boutNotice?.text ?? null} />
       {import.meta.env.DEV && monitor.simulation ? (
         <MonitorDevPanel simulation={monitor.simulation} status={monitor.status} />
       ) : null}
-      {import.meta.env.VITE_MIRA_MONITOR_DEBUG === 'true' && (monitor.debug || camera.debug || lastSetScore) ? (
-        <MonitorDebugOverlay debug={monitor.debug} reps={camera.debug} cameraSource={camera.source} score={lastSetScore} />
+      {import.meta.env.VITE_MIRA_MONITOR_DEBUG === 'true' && (monitor.debug || camera.debug || lastBout || lastStall) ? (
+        <MonitorDebugOverlay
+          debug={monitor.debug}
+          reps={camera.debug}
+          cameraSource={camera.source}
+          bout={lastBout}
+          stall={lastStall}
+        />
       ) : null}
       <header className="exec-head">
         <p className="exercise-count">

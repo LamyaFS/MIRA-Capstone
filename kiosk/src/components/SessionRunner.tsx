@@ -18,8 +18,9 @@ import { confirmedResult, type RecordedResult } from '../execution/exerciseResul
 import { afterSkip, currentExercise, isLastOpen, isOpen, nextStep, withStatus } from '../execution/sessionFlow';
 import { dose, exerciseTitle, formatLongDate } from '../lib/format';
 import { monitorConfig } from '../monitoring/env';
-import { scoreSet, type SetScoreResult } from '../monitoring/setScoring';
-import { recordSetScore, updateSession } from '../services/kiosk';
+import type { BoutResult } from '../monitoring/boutAnalysis';
+import type { Bout } from '../monitoring/bouts';
+import { recordBoutScore, updateSession } from '../services/kiosk';
 import type { KioskSession, KioskSessionExercise, SessionUpdateRequest, SessionUpdateResult } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Countdown } from './Countdown';
@@ -70,21 +71,21 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
   const [results, setResults] = useState<Record<number, RecordedResult>>({});
   const inFlight = useRef(false); // one request at a time
 
-  // Movement-quality scoring per set (AI estimate, for the therapist only).
-  // Runs in the background after each Complete Set: never awaited by the
-  // session flow, never shown to the patient, and any failure is ignored.
-  const [scoringConfig] = useState(() => monitorConfig());
-  const scoringEnabled = scoringConfig.scoring;
-  const [lastSetScore, setLastSetScore] = useState<SetScoreResult | null>(null); // debug overlay only
-  const scoreInBackground = (exercise: KioskSessionExercise, setNumber: number, startMs: number, endMs: number) => {
+  // Bouts (VITE_MIRA_BOUTS_ENABLED): the live screen checks and scores every
+  // bout of 5 repetitions in the background; each result is saved here for the
+  // therapist with its own silent call. Never awaited by the session flow,
+  // never shown to the patient as a score, and any failure is ignored.
+  const [boutConfig] = useState(() => monitorConfig());
+  const boutsEnabled = boutConfig.bouts;
+  const [lastBout, setLastBout] = useState<{ bout: Bout; result: BoutResult } | null>(null); // debug overlay only
+  const saveBout = (exercise: KioskSessionExercise, bout: Bout, result: BoutResult) => {
     const sessionId = session.sessionId;
+    setLastBout({ bout, result });
     void (async () => {
       try {
-        const result = await scoreSet(scoringConfig.feedUrl, exercise, startMs, endMs);
-        setLastSetScore(result);
-        await recordSetScore(sessionId, exercise.sequenceNumber, setNumber, result);
+        await recordBoutScore(sessionId, exercise.sequenceNumber, bout.setNumber, bout.boutNumber, result);
       } catch {
-        // Ignored: scoring must never affect the session.
+        // Ignored: bouts must never affect the session.
       }
     })();
   };
@@ -253,8 +254,8 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
         total={total}
         error={error}
         onComplete={(values, source) => void complete(values, source)}
-        onSetComplete={scoringEnabled ? (setNumber, startMs, endMs) => scoreInBackground(current, setNumber, startMs, endMs) : undefined}
-        lastSetScore={lastSetScore}
+        onBoutResult={boutsEnabled ? (bout, result) => saveBout(current, bout, result) : undefined}
+        lastBout={lastBout}
         {...secondary}
       />
     );

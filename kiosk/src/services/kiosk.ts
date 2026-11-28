@@ -12,7 +12,7 @@ import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 
 import { normalizeRestSeconds } from '../execution/restBetweenSets';
 import { supabase } from '../lib/supabase';
-import type { SetScoreResult } from '../monitoring/setScoring';
+import type { BoutResult } from '../monitoring/boutAnalysis';
 import { parseRobotState, type RobotState } from '../robot/robotState';
 import type {
   KioskSession,
@@ -217,26 +217,31 @@ export async function updateSession(request: SessionUpdateRequest): Promise<Sess
   };
 }
 
-// AI movement-quality result of one set, saved for the therapist (kiosk-session
-// record_set_score; the database accepts it only for this robot's own session).
-// Silent: returns false on any failure and never throws; nothing is shown.
-export async function recordSetScore(
+// Exercise check + AI movement-quality result of one bout (5 repetitions),
+// saved for the therapist (kiosk-session record_bout_score; the database
+// accepts it only for this robot's own session). A "different exercise" bout
+// carries the detected exercise. Silent: returns false on any failure and
+// never throws; nothing is shown.
+export async function recordBoutScore(
   sessionId: string,
   sequenceNumber: number,
   setNumber: number,
-  result: SetScoreResult,
+  boutNumber: number,
+  result: BoutResult,
 ): Promise<boolean> {
   const body: Record<string, unknown> = {
-    action: 'record_set_score',
+    action: 'record_bout_score',
     session_id: sessionId,
     sequence_number: sequenceNumber,
     set_number: setNumber,
+    bout_number: boutNumber,
     scored: result.scored,
   };
   if (result.scored) {
-    Object.assign(body, { po: result.po, cf: result.cf, chunks: result.chunks, long_set: result.longSet, model_sha256: result.modelSha256 });
+    Object.assign(body, { po: result.po, cf: result.cf, model_sha256: result.modelSha256 });
   } else {
     body.reason = result.reason;
+    if (result.reason === 'different_exercise') body.detected_exercise = result.check.detected;
   }
   try {
     return (await invoke('kiosk-session', body)).ok;

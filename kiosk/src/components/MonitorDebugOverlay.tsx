@@ -8,7 +8,8 @@ import { createPortal } from 'react-dom';
 import type { UncertainReason } from '../monitoring/engine';
 import { topLabel } from '../monitoring/engine';
 import { EXERCISE_CODES, type RepLimit } from '../monitoring/types';
-import type { SetScoreResult } from '../monitoring/setScoring';
+import type { BoutResult, ExerciseCheck } from '../monitoring/boutAnalysis';
+import type { Bout } from '../monitoring/bouts';
 import type { CameraRepsDebug } from '../monitoring/useCameraReps';
 import type { MonitorDebug } from '../monitoring/useActivityMonitor';
 
@@ -47,24 +48,31 @@ function thresholdText(limit: RepLimit): string {
 }
 
 const NOT_SCORED: Record<string, string> = {
-  too_short: 'set too short',
-  too_long: 'set too long',
+  too_short: 'bout too short',
+  too_long: 'bout too long',
   not_visible: 'person not visible enough',
   two_people: 'more than one person',
   different_exercise: 'a different exercise',
   unavailable: 'scoring unavailable',
 };
 
+function checkText(check: ExerciseCheck): string {
+  if (check.result === 'unavailable' || !check.detected || check.confidence === null) return 'unavailable';
+  return `${check.result} · ${check.detected} ${NAMES[check.detected] ?? ''} ${pct(check.confidence)}`;
+}
+
 export function MonitorDebugOverlay({
   debug,
   reps = null,
   cameraSource = 'off',
-  score = null,
+  bout = null,
+  stall = null,
 }: {
   debug: MonitorDebug | null;
   reps?: CameraRepsDebug | null;
   cameraSource?: string;
-  score?: SetScoreResult | null;
+  bout?: { bout: Bout; result: BoutResult } | null;
+  stall?: ExerciseCheck | null;
 }) {
   const p = debug?.prediction ?? null;
   const top = p?.probs ? topLabel(p.probs) : null;
@@ -111,22 +119,23 @@ export function MonitorDebugOverlay({
           </span>
         </>
       ) : null}
-      {score ? (
+      {bout ? (
         <>
-          <strong>Last set · AI estimate (therapist only)</strong>
+          <strong>
+            Last bout · set {bout.bout.setNumber} bout {bout.bout.boutNumber} · AI estimate (therapist only)
+          </strong>
           <span className="monitor-debug-big">
-            {score.scored
-              ? `PO ${score.po.toFixed(1)} · CF ${score.cf.toFixed(1)} · TS ${score.ts.toFixed(1)}`
-              : `Not scored: ${NOT_SCORED[score.reason] ?? score.reason}`}
+            {bout.result.scored
+              ? `PO ${bout.result.po.toFixed(1)} · CF ${bout.result.cf.toFixed(1)} · TS ${bout.result.ts.toFixed(1)}`
+              : `Not scored: ${NOT_SCORED[bout.result.reason] ?? bout.result.reason}`}
           </span>
-          {score.scored ? (
-            <span>
-              {score.chunks} chunk{score.chunks === 1 ? '' : 's'}
-              {score.longSet ? ' · long set (no repetition times)' : ''} · model {score.modelSha256.slice(0, 8)}
-            </span>
-          ) : null}
+          <span>
+            Check {checkText(bout.result.check)} · {((bout.bout.endMs - bout.bout.startMs) / 1000).toFixed(1)} s
+            {bout.result.scored ? ` · model ${bout.result.modelSha256.slice(0, 8)}` : ''}
+          </span>
         </>
       ) : null}
+      {stall ? <span>Stall check (12 s): {checkText(stall)}</span> : null}
     </aside>,
     document.body,
   );

@@ -136,13 +136,16 @@ test('wiring: no polling when off; corrections are never spoken; the source is n
   // ONE controller speaks: after a camera count (numbers gated by spokenRef), the
   // set-complete prompt, after Complete Set (rest / next set) and at the rest's end.
   assert.equal(screens.match(/new SpokenGuidanceController\(/g)?.length, 1, 'one controller for all live cues');
-  assert.equal(screens.match(/cues\.speak\(/g)?.length, 4);
+  assert.equal(screens.match(/cues\.speak\(/g)?.length, 6);
   assert.match(screens, /const said = repetitionCues\(next, spokenRef\.current\);/);
-  // In handleEvent nothing is spoken before the set_complete branch: corrections are silent.
+  // In handleEvent, before the set_complete branch, the only speech is a HELD
+  // wrong-exercise warning released by a + tap: corrections themselves are silent.
   const handler = screens.slice(screens.indexOf('const handleEvent'), screens.indexOf('const countSource'));
   const beforeSetComplete = handler.slice(0, handler.indexOf("if (event.type !== 'set_complete') return;"));
   assert.ok(beforeSetComplete.length > 0);
-  assert.doesNotMatch(beforeSetComplete, /speak/, 'corrections (+1 / -1 taps) are never spoken');
+  assert.equal(beforeSetComplete.match(/speak/g)?.length, 1);
+  assert.match(beforeSetComplete, /const held = event\.type === 'repetition' \? releaseWarning\(\) : \[\];\s*if \(held\.length > 0\) cues\.speak\(held\);/);
+  assert.doesNotMatch(beforeSetComplete, /spokenNumber|repetitionCues/, 'corrections (+1 / -1 taps) are never counted aloud');
   // Counting only inside a set: never during the rest.
   assert.match(screens, /useCameraReps\(exercise, !done && !reached && !resting,/);
   // complete_exercise sends only sets and repetitions; the source is a separate argument.

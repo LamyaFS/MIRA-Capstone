@@ -216,10 +216,14 @@ test('manual counts are labelled on the live and results screens', () => {
 test('live exercise screen: no exercise time limit; the only timer is the prescribed rest between sets', () => {
   const screens = code('../components/ExerciseScreens.tsx');
   const execute = screens.slice(screens.indexOf('export function ExecuteScreen'));
-  // Exactly one interval, and it only counts down the rest (helpers from restBetweenSets).
-  assert.equal(execute.match(/setInterval/g)?.length, 1);
+  // Two intervals: the rest countdown (helpers from restBetweenSets) and, only
+  // with bouts on, the warning hold / stall check. Neither ends anything.
+  assert.equal(execute.match(/setInterval/g)?.length, 2);
   assert.doesNotMatch(execute, /setTimeout|remaining/i);
   assert.match(execute, /if \(!rest\) return;\s*const timer = window\.setInterval/);
+  assert.match(execute, /if \(!boutsOn\) return;\s*const timer = window\.setInterval/);
+  const boutTimer = execute.slice(execute.indexOf('if (holdExpired('), execute.indexOf('const restLeft'));
+  assert.doesNotMatch(boutTimer, /dispatch\(|onComplete|onSkip|onEnd|setRest/, 'the bout timer never changes the exercise');
   assert.match(execute, /secondsLeft\(rest\.endsAtMs, nowMs\)/);
   // The rest is prescribed by the therapist (session snapshot), never a kiosk constant.
   assert.match(execute, /afterSetComplete\(next, exercise\.prescribedRestSeconds\)/);
