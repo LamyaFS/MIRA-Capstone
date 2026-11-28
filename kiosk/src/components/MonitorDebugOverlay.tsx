@@ -115,7 +115,8 @@ export function MonitorDebugOverlay({
           </span>
           <span>{reps.limit ? thresholdText(reps.limit) : 'no thresholds received'}</span>
           <span>
-            Counter {reps.counter ?? '—'} · this set +{reps.thisSet ?? '—'} · source {cameraSource}
+            Counter {reps.counter ?? '—'} · this set +{reps.thisSet ?? '—'} · source {cameraSource} · motion{' '}
+            {reps.motion === null ? '—' : reps.motion.toFixed(2)}
           </span>
         </>
       ) : null}

@@ -32,6 +32,7 @@ export interface CameraRepsDebug {
   limit: RepLimit | null;
   counter: number | null; // the service's running counter
   thisSet: number | null; // counter increase since this set's baseline
+  motion: number | null; // latest window motion (torso lengths/s), for the stall check
 }
 
 export interface CameraReps {
@@ -96,6 +97,7 @@ export function useCameraReps(
               limit: reps ? reps.limits[code] : null,
               counter: s.lastCount,
               thisSet: s.lastCount !== null && s.setStartCount !== null ? s.lastCount - s.setStartCount : null,
+              motion: prediction ? prediction.motion : null,
             },
           });
         })
