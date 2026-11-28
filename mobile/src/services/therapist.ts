@@ -5,7 +5,7 @@
 // (insert own note / update own note text), exactly as RLS permits.
 
 import { asArray, asRecord, optString, reqOneOf, reqString } from '@/lib/parse';
-import { parseSetScore, type SetScore } from '@/lib/setScores';
+import { parseBoutScore, type BoutScore } from '@/lib/boutScores';
 import { supabase } from '@/lib/supabase';
 import type {
   TherapistAssignment,
@@ -156,19 +156,20 @@ export function fetchTherapistSession(sessionId: string): Promise<TherapistSessi
     if (!result.data) return null;
     const session = parseTherapistSessions([result.data], nameMap(patients))[0] ?? null;
     if (!session || session.exercises.length === 0) return session;
-    // AI movement-quality estimates per set (RLS: the patient's linked therapists only).
+    // AI movement-quality estimates per bout of 5 repetitions (RLS: the patient's linked therapists only).
     const scores = await supabase
-      .from('set_scores')
-      .select('session_exercise_id, set_number, scored, po_score, cf_score, total_score, chunks_scored, long_set, not_scored_reason')
+      .from('bout_scores')
+      .select('session_exercise_id, set_number, bout_number, scored, po_score, cf_score, total_score, not_scored_reason, detected_exercise')
       .in('session_exercise_id', session.exercises.map((exercise) => exercise.id))
-      .order('set_number', { ascending: true });
+      .order('set_number', { ascending: true })
+      .order('bout_number', { ascending: true });
     if (scores.error) throw scores.error;
-    const bySet: Record<string, SetScore[]> = {};
+    const byExercise: Record<string, BoutScore[]> = {};
     for (const row of asArray(scores.data)) {
-      const score = parseSetScore(asRecord(row));
-      if (score) (bySet[score.sessionExerciseId] ??= []).push(score);
+      const score = parseBoutScore(asRecord(row));
+      if (score) (byExercise[score.sessionExerciseId] ??= []).push(score);
     }
-    return { ...session, setScores: bySet };
+    return { ...session, boutScores: byExercise };
   });
 }
 
