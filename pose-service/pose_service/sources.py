@@ -28,6 +28,7 @@ class PoseFrame:
     t: float
     persons: int
     joints: dict[int, tuple[float, float, float]] = field(default_factory=dict)
+    mira15: object | None = None
 
 
 class PoseSource(Protocol):

@@ -3,13 +3,15 @@
 // separately — that movement quality is not available. It never calls the
 // backend itself; Continue goes back to the SessionRunner.
 
+import type { ScoredBout } from '../execution/aiScores';
 import type { RecordedResult } from '../execution/exerciseResults';
 import { prescribedTotalRepetitions } from '../execution/exerciseResults';
 import { exerciseTitle } from '../lib/format';
 import type { KioskSessionExercise } from '../types';
+import { useVoiceCommands } from '../voice/registry';
 import { ExerciseImage } from './ExerciseImage';
 import { Icon } from './Icon';
-import { MovementQualityCard, SourceTag, Tally } from './ProgressParts';
+import { AiScoreCard, MovementQualityCard, SourceTag, Tally } from './ProgressParts';
 
 interface Props {
   exercise: KioskSessionExercise;
@@ -17,12 +19,14 @@ interface Props {
   total: number;
   result: RecordedResult | null; // null: completed, but the saved values were not confirmed to this kiosk
   isLast: boolean;
+  scores?: readonly ScoredBout[];
   busy: boolean;
   error: string | null;
   onContinue: () => void;
 }
 
-export function ExerciseResultScreen({ exercise, index, total, result, isLast, busy, error, onContinue }: Props) {
+export function ExerciseResultScreen({ exercise, index, total, result, isLast, scores, busy, error, onContinue }: Props) {
+  useVoiceCommands([{ id: 'next', run: onContinue, enabled: !busy }]);
   return (
     <main className="screen results">
       <header className="results-head">
@@ -69,7 +73,7 @@ export function ExerciseResultScreen({ exercise, index, total, result, isLast, b
         )}
       </section>
 
-      <MovementQualityCard variant="result" />
+      {scores ? <AiScoreCard items={scores} variant="result" /> : <MovementQualityCard variant="result" />}
 
       <footer className="action-bar">
         {error ? (

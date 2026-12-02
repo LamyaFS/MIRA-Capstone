@@ -135,6 +135,13 @@ interface BrowserVoice {
   lang: string;
   localService: boolean;
   default?: boolean;
+  voiceURI?: string;
+}
+
+const ON_DEVICE_URI = /^urn:moz-tts:speechd:/;
+
+function isOnDevice(voice: BrowserVoice): boolean {
+  return voice.localService || ON_DEVICE_URI.test(voice.voiceURI ?? '');
 }
 
 interface BrowserSpeech {
@@ -150,7 +157,7 @@ interface BrowserSpeech {
 
 // Best on-device English voice: en-US first, then any English; local only.
 export function pickLocalEnglishVoice<V extends BrowserVoice>(voices: V[]): V | null {
-  const local = voices.filter((voice) => voice.localService && /^en([-_]|$)/i.test(voice.lang));
+  const local = voices.filter((voice) => isOnDevice(voice) && /^en([-_]|$)/i.test(voice.lang));
   return (
     local.find((voice) => /^en[-_]US$/i.test(voice.lang) && voice.default) ??
     local.find((voice) => /^en[-_]US$/i.test(voice.lang)) ??

@@ -6,6 +6,7 @@
 import { useRef, useState } from 'react';
 
 import { exerciseDemoMedia } from '../lib/exerciseMedia';
+import { useVoiceCommands } from '../voice/registry';
 import { Icon } from './Icon';
 
 interface Props {
@@ -24,6 +25,18 @@ export function ExerciseVideo({ code, name }: Props) {
 
   const videoUnavailable = media.kind === 'video' && failedSources >= media.video.sources.length;
   const fallbackImage = media.kind === 'video' ? media.poster : media.kind === 'image' ? media.src : null;
+  const hasVideo = media.kind === 'video' && !videoUnavailable;
+  const startVideo = (fromStart: boolean) => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (fromStart || video.ended) video.currentTime = 0;
+    void video.play().catch(() => setState('paused'));
+  };
+  useVoiceCommands([
+    { id: 'play-video', run: () => startVideo(false), enabled: hasVideo && state !== 'playing' },
+    { id: 'pause-video', run: () => videoRef.current?.pause(), enabled: hasVideo && state === 'playing' },
+    { id: 'replay-video', run: () => startVideo(true), enabled: hasVideo && state !== 'idle' },
+  ]);
 
   if (media.kind !== 'video' || videoUnavailable) {
     return (

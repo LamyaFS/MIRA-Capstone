@@ -136,7 +136,8 @@ class BoutAnalyzer:
     def __init__(self, buffer: FrameBuffer, settings: ScoringSettings,
                  predictors: Mapping[str, Predict] | None,
                  activity: Callable[[np.ndarray], np.ndarray] | None,
-                 flip_x: bool = False):
+                 flip_x: bool = False, mira15=None):
+        self.mira15 = mira15
         self.buffer = buffer
         self.settings = settings
         self.predictors = predictors  # None: scoring off (the exercise check still runs)
@@ -146,30 +147,34 @@ class BoutAnalyzer:
 
     @property
     def scoring(self) -> bool:
-        return bool(self.predictors)
+        return bool(self.predictors) or self.mira15 is not None
 
     def _sequence(self, t_from: float, t_to: float) -> tuple[np.ndarray | None, str | None]:
+        seq, reason, _ = self._sequence_and_frames(t_from, t_to)
+        return seq, reason
+
+    def _sequence_and_frames(self, t_from: float, t_to: float) -> tuple[np.ndarray | None, str | None, list]:
         """The filled model-frame sequence for [t_from, t_to], or why there is none."""
         s = self.settings
         duration = t_to - t_from
         if duration < s.min_seconds:
-            return None, "too_short"
+            return None, "too_short", []
         if duration > s.max_seconds:
-            return None, "too_long"
+            return None, "too_long", []
         frames, covered = self.buffer.between(t_from, t_to)
         if not covered:
-            return None, "unavailable"  # outside the buffer (e.g. service restarted)
+            return None, "unavailable", []  # outside the buffer (e.g. service restarted)
         if len(frames) < s.min_frames:
-            return None, "too_short"
+            return None, "too_short", []
         if sum(f.persons > 1 for f in frames) / len(frames) > s.max_multi_person_fraction:
-            return None, "two_people"
+            return None, "two_people", []
         seq = frames_to_sequence([f.joints if f.persons == 1 else {} for f in frames], self.flip_x)
         if np.isfinite(seq).all(axis=2).mean(axis=0).min() < s.min_joint_fraction:
-            return None, "not_visible"
+            return None, "not_visible", []
         try:
-            return fill_gaps(seq), None
+            return fill_gaps(seq), None, frames
         except PreprocessError:
-            return None, "not_visible"
+            return None, "not_visible", []
 
     def _check(self, code: str, seq: np.ndarray) -> dict:
         if self.activity is None:
@@ -195,13 +200,15 @@ class BoutAnalyzer:
 
     def bout(self, code: str, t_from: float, t_to: float) -> dict:
         """The exercise check, then the score (unless it was another exercise)."""
-        seq, reason = self._sequence(t_from, t_to)
+        seq, reason, frames = self._sequence_and_frames(t_from, t_to)
         if seq is None:
             return {"v": 2, "exercise": code, "check": dict(NO_CHECK), "scored": False, "reason": reason}
         check = self._check(code, seq)
         out = {"v": 2, "exercise": code, "check": check}
         if check["result"] == "different_exercise":
             return {**out, "scored": False, "reason": "different_exercise"}
+        if self.mira15 is not None:
+            return {**out, **self._mira15(code, frames)}
         if not self.predictors or code not in self.predictors:
             return {**out, "scored": False, "reason": "unavailable"}
         po, cf = self.predictors[code](resample_sequence(seq, TARGET_FRAMES))
@@ -209,6 +216,22 @@ class BoutAnalyzer:
         cf = round(min(max(cf, 0.0), CF_MAX), 1)
         return {**out, "scored": True, "po": po, "cf": cf, "ts": round(po + cf, 1),
                 "modelSha256": self.settings.sha256[code].lower()}
+
+
+    def _mira15(self, code: str, frames: list) -> dict:
+        try:
+            result = self.mira15.score(EXERCISES.index(code) + 1, frames)
+        except Exception:  # noqa: BLE001 - a failed score never fails the bout
+            log.exception("MIRA15 scoring failed")
+            return {"scored": False, "reason": "unavailable"}
+        score = result.get("score")
+        if not result.get("ok") or score is None:
+            return {"scored": False, "reason": "not_visible"}
+        spread = result.get("spread")
+        return {"scored": True, "po": None, "cf": None, "ts": round(min(max(float(score), 0.0), 50.0), 1),
+                "spread": None if spread is None else round(float(spread), 1),
+                "lowConfidence": not bool(result.get("valid")),
+                "modelSha256": self.mira15.digest}
 
 
 def activity_probabilities(model) -> Callable[[np.ndarray], np.ndarray]:

@@ -14,6 +14,7 @@ import threading
 from .config import ConfigError, load_config
 from .feed import Predictor
 from .kinect_yolo import KinectYoloSource
+from .mira15 import Mira15Scorer
 from .mirror import MirrorCheck
 from .reps import RepCounters
 from .scoring import BoutAnalyzer, FrameBuffer, activity_probabilities, load_scoring_models
@@ -37,15 +38,19 @@ def main(argv: list[str] | None = None) -> int:
         config = load_config(args.config)
         model = load_model(config.model_path, config.model_sha256)
         predictors = load_scoring_models(config.scoring) if config.scoring.enabled else None
-    except (ConfigError, ModelError) as error:
+        mira15 = Mira15Scorer(config.mira15) if config.mira15.enabled else None
+    except (ConfigError, ModelError, RuntimeError) as error:
         print(f"refusing to start: {error}", file=sys.stderr)
         return 2
     print(f"model OK (sha256 {model.sha256[:12]}...)")
-    print("scoring models OK (E1-E5, pinned SHA-256)" if predictors else "scoring off")
+    if mira15 is not None:
+        print(f"MIRA15 scorer OK ({len(config.mira15.run_dirs)} models, sha256 {mira15.digest[:12]}...)")
+    else:
+        print("scoring models OK (E1-E5, pinned SHA-256)" if predictors else "scoring off")
     if args.command == "check":
         return 0
 
-    source = make_source(config)
+    source = make_source(config, mira15)
     latest = LatestMessage()
     buffer = WindowBuffer(config.window_seconds, config.stride_seconds, config.min_frames, config.min_joint_fraction)
     mirror = MirrorCheck(flip_x=config.flip_x, hold_seconds=config.mirror_hold_seconds)
@@ -71,7 +76,8 @@ def main(argv: list[str] | None = None) -> int:
     # Always on: the exercise check per bout needs only the activity model; the
     # scoring models are optional ([scoring] enabled).
     frames = FrameBuffer()
-    analyzer = BoutAnalyzer(frames, config.scoring, predictors, activity_probabilities(model), flip_x=config.flip_x)
+    analyzer = BoutAnalyzer(frames, config.scoring, predictors, activity_probabilities(model), flip_x=config.flip_x,
+                            mira15=mira15)
     server = FeedServer(config, latest, health, analyzer=analyzer)
     pipeline = Pipeline(source, buffer, Predictor(model, config.window_seconds, config.flip_x), latest, mirror,
                         on_error, reps, frames)
@@ -89,12 +95,12 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def make_source(config) -> PoseSource:
+def make_source(config, mira15=None) -> PoseSource:
     if config.source == "synthetic":
         log.warning("SYNTHETIC source: predictions are meaningless (development only)")
         return SyntheticSource()
     if config.source == "kinect_yolo":
-        return KinectYoloSource(config.camera)
+        return KinectYoloSource(config.camera, lifter=mira15.lift if mira15 is not None else None)
     return NullSource()
 
 

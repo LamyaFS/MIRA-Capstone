@@ -3,6 +3,7 @@
 // Nothing here measures, scores or tracks anything.
 
 import { CURRENT_PROGRESS_SOURCE, PROGRESS_SOURCE_LABELS, type ProgressSource } from '../execution/exerciseProgress';
+import { summarizeScores, type ScoredBout } from '../execution/aiScores';
 import { MOVEMENT_QUALITY } from '../execution/exerciseResults';
 import { Icon } from './Icon';
 
@@ -43,6 +44,53 @@ export function MovementQualityCard({ variant }: { variant: 'live' | 'result' })
           ? 'Automatic repetition counting, posture feedback and movement scoring are not available yet.'
           : MOVEMENT_QUALITY.explanation}
       </p>
+    </section>
+  );
+}
+
+export function AiScoreCard({ items, variant }: { items: readonly ScoredBout[]; variant: 'live' | 'result' }) {
+  const summary = summarizeScores(items);
+  const live = variant === 'live';
+  return (
+    <section className="card quality-card ai-score" aria-labelledby={`ai-score-${variant}`}>
+      <h2 id={`ai-score-${variant}`} className="quality-title">
+        <span className="icon-circle icon-circle-sm quality-icon">
+          <Icon name="heartPulse" />
+        </span>
+        AI movement score
+        <span className="quality-status">{summary.scored > 0 ? `${summary.scored} scored` : live ? 'Listening' : 'No score'}</span>
+      </h2>
+      {summary.average === null ? (
+        <p className="quality-text">
+          {live
+            ? 'Say “done” after every 5 repetitions. MIRA scores each group of 5.'
+            : items.length > 0
+              ? 'These repetitions could not be scored.'
+              : 'No AI score for this exercise yet.'}
+        </p>
+      ) : (
+        <>
+          <div className="ai-score-main">
+            <span className="ai-score-value">{summary.average.toFixed(1)}</span>
+            <span className="ai-score-of">/ 50{summary.spread === null ? '' : ` ± ${summary.spread.toFixed(1)}`}</span>
+            {summary.lowConfidence ? <span className="ai-score-low">low confidence</span> : null}
+          </div>
+          <div className="ai-score-parts">
+            <span>PO: —</span>
+            <span>CF: —</span>
+          </div>
+        </>
+      )}
+      {summary.rows.length > 0 ? (
+        <ul className="ai-score-list">
+          {summary.rows.map((row) => (
+            <li key={row.label} className={row.low ? 'ai-score-low' : undefined}>
+              {row.label}: {row.text}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {summary.average !== null ? <p className="ai-score-note">AI estimate for your therapist, not a diagnosis.</p> : null}
     </section>
   );
 }

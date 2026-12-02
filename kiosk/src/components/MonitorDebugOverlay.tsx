@@ -127,7 +127,7 @@ export function MonitorDebugOverlay({
           </strong>
           <span className="monitor-debug-big">
             {bout.result.scored
-              ? `PO ${bout.result.po.toFixed(1)} · CF ${bout.result.cf.toFixed(1)} · TS ${bout.result.ts.toFixed(1)}`
+              ? `PO ${bout.result.po === null ? '—' : bout.result.po.toFixed(1)} · CF ${bout.result.cf === null ? '—' : bout.result.cf.toFixed(1)} · TS ${bout.result.ts.toFixed(1)}`
               : `Not scored: ${NOT_SCORED[bout.result.reason] ?? bout.result.reason}`}
           </span>
           <span>

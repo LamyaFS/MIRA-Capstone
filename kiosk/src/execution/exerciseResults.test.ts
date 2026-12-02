@@ -193,7 +193,6 @@ test('no screen invents scores, tracking results or posture corrections', () => 
     '../components/ExerciseScreens.tsx',
     '../components/ExerciseResultScreen.tsx',
     '../components/SessionSummary.tsx',
-    '../components/ProgressParts.tsx',
     '../components/SessionRunner.tsx',
     './exerciseResults.ts',
   ];
@@ -203,6 +202,15 @@ test('no screen invents scores, tracking results or posture corrections', () => 
     assert.doesNotMatch(src, /\d+\s*%|\/\s*(?:10|50|100)\b/, `${file}: no percentage or out-of scores`);
     assert.doesNotMatch(src, /(?:detected|tracked|measured|counted) automatically|AI (?:score|counted|detected)|skeleton detected|correct your posture/i, file);
   }
+});
+
+test('the only score on screen is the AI estimate from the bout results', () => {
+  const parts = code('../components/ProgressParts.tsx');
+  assert.doesNotMatch(parts, /po_score|cf_score|total_score|from\('scores'\)|Math\.random/);
+  assert.match(parts, /const summary = summarizeScores\(items\);/);
+  assert.equal(parts.match(/\/ 50/g)?.length, 1, 'one "/ 50": the average of the scored bouts');
+  assert.match(parts, /summary\.average\.toFixed\(1\)/);
+  assert.match(parts, /AI estimate for your therapist, not a diagnosis\./);
 });
 
 test('manual counts are labelled on the live and results screens', () => {
