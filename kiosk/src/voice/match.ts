@@ -5,10 +5,10 @@ export type VoiceCommandId = keyof typeof phrases.commands;
 export const COMMAND_PHRASES: Readonly<Record<VoiceCommandId, readonly string[]>> = phrases.commands;
 
 const FILLER = new Set(['please', 'um', 'uh', 'umm', 'erm', 'hmm', 'mira', 'hey', 'oh', 'well', 'so', 'just', 'now', 'the', 'a', 'an']);
-const MIN_SCORE = 0.6;
+const MIN_SCORE = 0.85;
 const MARGIN = 0.05;
-const TOKEN_FLOOR = 0.5;
-const TOKEN_MATCH = 0.6;
+const SHORT_WORD = 4;
+const LONG_WORD_MATCH = 0.8;
 
 export function tokens(text: string): string[] {
   return text
@@ -42,16 +42,22 @@ export function similarity(a: string, b: string): number {
   return longest === 0 ? 0 : 1 - distance(x, y) / longest;
 }
 
+export function wordMatch(a: string, b: string): number {
+  const s = similarity(a, b);
+  if (s === 1) return 1;
+  if (Math.min(a.replace(/'/g, '').length, b.replace(/'/g, '').length) <= SHORT_WORD) return 0;
+  return s >= LONG_WORD_MATCH ? s : 0;
+}
+
 export function phraseScore(heard: readonly string[], phrase: readonly string[]): number {
   if (heard.length === 0 || phrase.length === 0) return 0;
   if (heard.join(' ') === phrase.join(' ')) return 1;
-  const best = (word: string, pool: readonly string[]) => Math.max(...pool.map((other) => similarity(word, other)));
-  const recall = phrase.reduce((sum, word) => {
-    const s = best(word, heard);
-    return sum + (s >= TOKEN_FLOOR ? s : 0);
-  }, 0) / phrase.length;
-  const precision = heard.filter((word) => best(word, phrase) >= TOKEN_MATCH).length / heard.length;
-  return Math.min(0.99, 0.7 * recall + 0.3 * precision);
+  const best = (word: string, pool: readonly string[]) => Math.max(...pool.map((other) => wordMatch(word, other)));
+  const found = phrase.map((word) => best(word, heard));
+  if (found.some((value) => value === 0)) return 0;
+  const recall = found.reduce((sum, value) => sum + value, 0) / phrase.length;
+  const precision = heard.filter((word) => best(word, phrase) > 0).length / heard.length;
+  return Math.min(0.99, 0.75 * recall + 0.25 * precision);
 }
 
 export function commandScore(heard: readonly string[], id: VoiceCommandId): number {
