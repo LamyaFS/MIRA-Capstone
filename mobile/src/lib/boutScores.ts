@@ -107,6 +107,25 @@ export function parseBoutScore(row: Record<string, unknown>): BoutScore | null {
   };
 }
 
+// Shown on the therapist session screen when the bout_scores request fails
+// (for example the table is not deployed yet); the session itself still loads.
+export const BOUT_SCORES_UNAVAILABLE =
+  'AI scores unavailable right now. The session and its exercises are shown without them.';
+
+// Groups a bout_scores response by session exercise id. A failed request
+// returns null ("unavailable") instead of throwing, because AI scores are an
+// optional part of the session screen. Unparseable rows are skipped.
+export function groupBoutScores(result: { data: unknown; error: unknown }): Record<string, BoutScore[]> | null {
+  if (result.error || !Array.isArray(result.data)) return null;
+  const byExercise: Record<string, BoutScore[]> = {};
+  for (const row of result.data) {
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) continue;
+    const score = parseBoutScore(row as Record<string, unknown>);
+    if (score) (byExercise[score.sessionExerciseId] ??= []).push(score);
+  }
+  return byExercise;
+}
+
 // Prescription editor hint (not enforced).
 export const MULTIPLES_OF_FIVE_HINT =
   "Tip: use multiples of 5. Every 5 repetitions are scored together; leftover repetitions aren't scored.";

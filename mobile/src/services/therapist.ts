@@ -5,7 +5,7 @@
 // (insert own note / update own note text), exactly as RLS permits.
 
 import { asArray, asRecord, optString, reqOneOf, reqString } from '@/lib/parse';
-import { parseBoutScore, type BoutScore } from '@/lib/boutScores';
+import { groupBoutScores } from '@/lib/boutScores';
 import { supabase } from '@/lib/supabase';
 import type {
   TherapistAssignment,
@@ -142,10 +142,14 @@ export function fetchTherapistSessions(): Promise<TherapistSession[]> {
   });
 }
 
+// Loads one session for the detail screen. Only the session row itself is
+// required; the patient's name and the AI bout scores are optional, so a
+// failure there (e.g. bout_scores not deployed on the server yet) still shows
+// the session and its exercises.
 export function fetchTherapistSession(sessionId: string): Promise<TherapistSession | null> {
   return run(async () => {
     const [patients, result] = await Promise.all([
-      fetchActivePatients(),
+      fetchActivePatients().catch((): TherapistPatient[] => []), // optional: name falls back to "Patient"
       supabase
         .from('rehab_sessions')
         .select(`patient_id, ${SESSION_COLUMNS}`)
@@ -157,19 +161,18 @@ export function fetchTherapistSession(sessionId: string): Promise<TherapistSessi
     const session = parseTherapistSessions([result.data], nameMap(patients))[0] ?? null;
     if (!session || session.exercises.length === 0) return session;
     // AI movement-quality estimates per bout of 5 repetitions (RLS: the patient's linked therapists only).
-    const scores = await supabase
-      .from('bout_scores')
-      .select('session_exercise_id, set_number, bout_number, scored, po_score, cf_score, total_score, not_scored_reason, detected_exercise')
-      .in('session_exercise_id', session.exercises.map((exercise) => exercise.id))
-      .order('set_number', { ascending: true })
-      .order('bout_number', { ascending: true });
-    if (scores.error) throw scores.error;
-    const byExercise: Record<string, BoutScore[]> = {};
-    for (const row of asArray(scores.data)) {
-      const score = parseBoutScore(asRecord(row));
-      if (score) (byExercise[score.sessionExerciseId] ??= []).push(score);
-    }
-    return { ...session, boutScores: byExercise };
+    // Optional: any failure marks them unavailable instead of failing the screen.
+    const boutScores = await Promise.resolve(
+      supabase
+        .from('bout_scores')
+        .select('session_exercise_id, set_number, bout_number, scored, po_score, cf_score, total_score, not_scored_reason, detected_exercise')
+        .in('session_exercise_id', session.exercises.map((exercise) => exercise.id))
+        .order('set_number', { ascending: true })
+        .order('bout_number', { ascending: true }),
+    ).then(groupBoutScores, () => null);
+    return boutScores
+      ? { ...session, boutScores }
+      : { ...session, boutScoresUnavailable: true };
   });
 }
 

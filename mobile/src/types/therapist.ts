@@ -28,6 +28,8 @@ export interface TherapistSession extends RehabSession {
   // AI movement-quality estimates per bout of 5 repetitions, by session exercise
   // id (therapist only; loaded on the session detail screen).
   boutScores?: Record<string, BoutScore[]>;
+  // True when the bout_scores request failed; the screen shows a note instead.
+  boutScoresUnavailable?: boolean;
 }
 
 export interface TherapistNote {

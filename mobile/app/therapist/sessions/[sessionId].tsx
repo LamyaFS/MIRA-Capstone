@@ -1,7 +1,8 @@
 // Therapist session detail: patient, date/time, status, each exercise's
 // prescription snapshot, completion, score, AI feedback and the AI movement-
 // quality estimate per set with the exercise average (therapist only). No device IDs,
-// assignment IDs or security fields are loaded or shown.
+// assignment IDs or security fields are loaded or shown. AI scores are optional:
+// if they fail to load, the session still shows with an "AI scores unavailable" note.
 
 import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
@@ -21,7 +22,7 @@ import { SCORE_DISCLAIMER, SESSION_STATUS_LABELS } from '@/constants/labels';
 import { useTherapistSession } from '@/hooks/therapist';
 import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { formatDateTime } from '@/lib/format';
-import { BOUT_SCORE_NOTE } from '@/lib/boutScores';
+import { BOUT_SCORE_NOTE, BOUT_SCORES_UNAVAILABLE } from '@/lib/boutScores';
 import { spacing, typography } from '@/theme';
 
 export default function TherapistSessionDetailScreen() {
@@ -56,6 +57,7 @@ export default function TherapistSessionDetailScreen() {
               </Card>
 
               <SectionHeader title="Exercises" />
+              {item.boutScoresUnavailable ? <InfoNote message={BOUT_SCORES_UNAVAILABLE} /> : null}
               {item.exercises.length === 0 ? (
                 <EmptyState title="No exercises" message="This session has no exercises." />
               ) : (

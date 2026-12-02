@@ -8,9 +8,11 @@ import { fileURLToPath } from 'node:url';
 import {
   AI_ESTIMATE,
   averageOf,
+  BOUT_SCORES_UNAVAILABLE,
   bySet,
   formatAverage,
   formatBoutScore,
+  groupBoutScores,
   MULTIPLES_OF_FIVE_HINT,
   parseBoutScore,
   type BoutScore,
@@ -89,4 +91,40 @@ test('patients never see bout scores: no patient file uses them', () => {
   const service = readFileSync(join(MOBILE, 'src/services/therapist.ts'), 'utf8');
   assert.match(service, /\.from\('bout_scores'\)/);
   assert.doesNotMatch(service, /set_scores|chunks_scored|long_set/);
+});
+
+test('a failed bout_scores request means "unavailable", never an error for the whole session', () => {
+  // Hosted before the migration: PostgREST answers with this error and no data.
+  const missingTable = { code: 'PGRST205', message: "Could not find the table 'public.bout_scores' in the schema cache" };
+  assert.equal(groupBoutScores({ data: null, error: missingTable }), null);
+  assert.equal(groupBoutScores({ data: undefined, error: null }), null, 'no data at all');
+  assert.deepEqual(groupBoutScores({ data: [], error: null }), {}, 'deployed but empty: available, nothing to show');
+  const grouped = groupBoutScores({
+    data: [
+      { session_exercise_id: 'a', set_number: 1, bout_number: 1, scored: true, po_score: 12, cf_score: 27, total_score: 39 },
+      { session_exercise_id: 'b', set_number: 1, bout_number: 1, scored: false, not_scored_reason: 'not_visible' },
+      { session_exercise_id: 'a', set_number: 1, bout_number: 2, scored: true, po_score: 10, cf_score: 24, total_score: 34 },
+      { session_exercise_id: 'a', set_number: 1 }, // unparseable: skipped
+      null,
+    ],
+    error: null,
+  });
+  assert.deepEqual(Object.keys(grouped!).sort(), ['a', 'b']);
+  assert.deepEqual(grouped!.a.map((b) => b.boutNumber), [1, 2]);
+  assert.equal(BOUT_SCORES_UNAVAILABLE,
+    'AI scores unavailable right now. The session and its exercises are shown without them.');
+});
+
+test('the session screen survives optional sections failing', () => {
+  const service = readFileSync(join(MOBILE, 'src/services/therapist.ts'), 'utf8');
+  const start = service.indexOf('export function fetchTherapistSession(');
+  const body = service.slice(start, service.indexOf('\n}\n', start));
+  assert.doesNotMatch(body, /throw scores\.error|scores\.error/, 'bout_scores errors must not fail the session');
+  assert.match(body, /\.then\(groupBoutScores, \(\) => null\)/, 'rejections are caught too');
+  assert.match(body, /boutScoresUnavailable: true/);
+  assert.match(body, /fetchActivePatients\(\)\.catch\(/, 'the patient name is optional');
+  assert.match(body, /if \(result\.error\) throw result\.error;/, 'the session row itself is still required');
+  const screen = readFileSync(join(MOBILE, 'app/therapist/sessions/[sessionId].tsx'), 'utf8');
+  assert.match(screen, /\{item\.boutScoresUnavailable \? <InfoNote message=\{BOUT_SCORES_UNAVAILABLE\} \/> : null\}/);
+  assert.match(screen, /item\.patientName \?\? 'Patient'/);
 });
