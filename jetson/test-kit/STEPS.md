@@ -22,7 +22,7 @@ Two sessions:
 
 | File | What it is |
 |---|---|
-| `kiosk-dist/` | Kiosk production build (`release/presentation`; built from `38a5166`, the kiosk is unchanged in `178990e`): hosted Supabase, **camera repetition counting ON**, spoken count OFF, **bouts ON** (exercise check + AI estimate per 5 repetitions, stall check after 12 s, movement gate 0.15), the older 4 s reminder **OFF**, feed `127.0.0.1:8766`, **debug overlay ON** |
+| `kiosk-dist/` | Kiosk production build (`release/presentation`, the commit in the kit's `RELEASE.txt`): hosted Supabase, **camera repetition counting ON**, spoken count OFF, **bouts ON** (exercise check + AI estimate per 5 repetitions, stall check after 12 s, movement gate 0.15), the older 4 s reminder **OFF**, feed `127.0.0.1:8766`, **debug overlay ON** |
 | `kiosk-dist-spoken/` | The same build with the **spoken count ON** ("one, two, three…") |
 | `RELEASE.txt` | The commit the kiosk builds came from. The code you clone in step 0b must be the same commit. |
 | *(not in the kit)* | **The code** (pose service, network agent): cloned from GitHub in step 0b. **The scoring models:** copied in step 2b. |
@@ -74,7 +74,7 @@ scp -r C:\Projects\MIRA-backups\jetson-kit-2026-11-16 <user>@<jetson-ip>:~/mira-
 ```
 cd ~/mira-kit && sha256sum -c --quiet SHA256SUMS && echo KIT OK && cat RELEASE.txt
 ```
-**Expect:** `KIT OK`, then `release/presentation 178990e`. If a file fails the check, copy it again.
+**Expect:** `KIT OK`, then `release/presentation <commit>`: the commit in the kit's `RELEASE.txt`. If a file fails the check, copy it again.
 
 ## 0b. Get the code from GitHub (read-only deploy key)
 
@@ -117,7 +117,7 @@ repository, and you can delete it on GitHub at any time.
    git clone --branch release/presentation --single-branch git@github-mira:LamyaFS/MIRA-Capstone.git ~/mira
    git -C ~/mira log -1 --oneline
    ```
-   **Expect:** `178990e fix(mobile): session details still load when AI scores are unavailable`.
+   **Expect:** the commit in the kit's `RELEASE.txt` (compare the first 7 characters).
    **It must match `RELEASE.txt`.** If not, stop: the kiosk build and the code would differ.
 
 **If the repository is public,** steps 1–5 aren't needed:
@@ -128,7 +128,7 @@ then run the step 6 check.
 |---|---|
 | `Permission denied (publickey)` | The key isn't added on GitHub, or `~/.ssh/config` has a typo. Check `ssh -vT github-mira`. |
 | `Host key verification failed` | Step 4 wasn't done. |
-| A different commit | Run `git -C ~/mira fetch && git -C ~/mira checkout 178990e`, or ask me for a kit that matches. |
+| A different commit | Check out the commit in the kit's `RELEASE.txt`: `git -C ~/mira fetch && git -C ~/mira checkout "$(cut -d' ' -f2 ~/mira-kit/RELEASE.txt)"`, or ask me for a kit that matches. |
 
 ## 1. Check block (Jetson, read-only)
 
