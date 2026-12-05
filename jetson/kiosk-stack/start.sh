@@ -38,7 +38,7 @@ if [ "${ASSISTANT_ENABLED:-false}" = true ]; then
     curl -s -m 2 -o /dev/null http://127.0.0.1:8770/ && break
     sleep 1
   done
-  GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 nohup "$AI/llama.cpp/build/bin/llama-server" -m "$AI/models/$LLM_MODEL" --host 127.0.0.1 --port 8769 -ngl "${LLM_GPU_LAYERS:-99}" -c 1024 --parallel 1 > logs/llama.log 2>&1 &
+  GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 nohup "$AI/llama.cpp/build/bin/llama-server" -m "$AI/models/$LLM_MODEL" --host 127.0.0.1 --port 8769 -ngl "${LLM_GPU_LAYERS:-99}" -c "${LLM_CTX:-1024}" --parallel 1 ${LLM_EXTRA:-} > logs/llama.log 2>&1 &
   for _ in $(seq 1 90); do
     curl -sf -m 2 http://127.0.0.1:8769/health >/dev/null && break
     sleep 1

@@ -6,6 +6,7 @@ import { askAssistant, buildTurn, type AssistantContext } from './assistant';
 import { overlapsOwnSpeech, pollVoice, type HeardEvent } from './client';
 import { soundsLikeOwnSpeech } from './echo';
 import { exactCommand, matchCommand } from './match';
+import { addressedToMira } from './wake';
 import {
   activeCommands,
   assistantSettings,
@@ -24,6 +25,8 @@ const SPEECH_CHECK_MS = 150;
 const CONFIRM_TIMEOUT_MS = 10_000;
 const TOAST_MS = 3000;
 const REPLY_TOAST_MS = 8000;
+const LISTENING = "Yes? I'm listening.";
+const LISTEN_WINDOW_MS = 10_000;
 
 type Toast = { label: string; text: string; tone: 'hit' | 'miss' | 'mira'; at: number; ms: number };
 type Rest = { reply: string; urgent: boolean; onResume?: () => void; end?: VoiceCommand };
@@ -36,6 +39,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const counter = useRef(0);
   const lastSpeech = useRef(0);
   const asking = useRef(false);
+  const listeningUntil = useRef(0);
   const confirmTimer = useRef<number | null>(null);
   const runRef = useRef<(command: VoiceCommand) => void>(() => undefined);
   const [online, setOnline] = useState(false);
@@ -151,8 +155,22 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (whileTalking) return;
-      setToast({ label: assistant.enabled ? 'Heard' : 'Not a command', text: event.text, tone: 'miss', at: receivedMs, ms: TOAST_MS });
-      if (assistant.enabled) askMira(event, receivedMs);
+      if (!assistant.enabled) {
+        setToast({ label: 'Not a command', text: event.text, tone: 'miss', at: receivedMs, ms: TOAST_MS });
+        return;
+      }
+      const named = addressedToMira(event.text);
+      const forMira = named ?? (receivedMs < listeningUntil.current ? event.text : null);
+      listeningUntil.current = 0;
+      if (forMira === null) return;
+      setToast({ label: 'Heard', text: event.text, tone: 'miss', at: receivedMs, ms: TOAST_MS });
+      if (!forMira) {
+        say(LISTENING, () => {
+          listeningUntil.current = Date.now() + LISTEN_WINDOW_MS;
+        });
+        return;
+      }
+      askMira({ ...event, text: forMira }, receivedMs);
     };
 
     let stopped = false;
