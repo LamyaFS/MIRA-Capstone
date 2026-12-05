@@ -1,54 +1,94 @@
-# MIRA — Privacy Principles
+# MIRA — Privacy
 
 ## Project Context
 
-MIRA is currently a **university research/capstone prototype**. It is not a commercial product, not a certified medical device, and is not deployed with real patients.
+MIRA is a **university research/capstone prototype**. It is not a commercial product or a certified medical device, and it is not deployed with real patients.
 
-**This project does not claim compliance with HIPAA, GDPR, the UAE Personal Data Protection Law (PDPL), or any other legal or regulatory framework.** If MIRA were ever deployed with real patients, the applicable legal, regulatory, and institutional requirements would need a formal review before any real data is collected.
+**This project does not claim compliance with HIPAA, GDPR, the UAE Personal Data Protection Law (PDPL), or any other legal or regulatory framework.** If MIRA were ever deployed with real patients, the applicable legal, regulatory and institutional requirements would need a formal review before any real data is collected.
 
-## Synthetic Data During Development
+The current state described here was checked in the security and privacy audit of 2026-12-04 ([security-audit-2026-12-04.md](security-audit-2026-12-04.md)).
 
-- Only **synthetic/demo data** may be used during development and testing.
-- Synthetic records must be clearly fictional (e.g. "Demo Patient 01") and must not be derived from real individuals.
-- **Real patient or participant information must never be committed to Git**, placed in seed files, screenshots, test fixtures, issue trackers, or documentation.
+## Demo Data and Test Participants
+
+- Development and testing use **synthetic demo accounts** (`@example.com`, for example "Ahmed Demo"). They are clearly fictional and not derived from real individuals.
+- For the live robot tests, a small number of **test participants** (fellow students, not patients) have their own accounts. Their data is limited to what the system stores for any patient (see below): name, email, exercise sessions and AI movement estimates. A patient account requires a condition type; for test participants this should be a placeholder, not their real condition.
+- **Test participants take part only with their consent**, given before their account is created.
+- **Test participants' accounts and data will be deleted after the project ends.** This is done by an administrator (see "Retention and deletion").
+- **Real patient or participant information must never be committed to Git**, or placed in seed files, screenshots, test fixtures, issue trackers or documentation.
 
 ## Sensitivity of Medical and Rehabilitation Data
 
-Medical, physiotherapy, and rehabilitation information — including diagnoses, injuries, exercise performance, mobility measurements, and progress notes — is **sensitive personal data**. Exposure could cause harm, embarrassment, or discrimination. MIRA treats all such data as sensitive by default, and it is protected as described in [security.md](security.md).
+Medical, physiotherapy and rehabilitation information (diagnoses, exercise performance, movement-quality scores, progress notes) is **sensitive personal data**. MIRA treats it as sensitive by default and protects it as described in [security.md](security.md).
+
+## What MIRA Stores, and Who Can See It
+
+All stored data lives in Supabase (Auth and Postgres). Every table has Row Level Security, and signed-out users can read nothing.
+
+| Where | Data | Who can see it |
+|---|---|---|
+| Supabase Auth (`auth.users`) | email, password hash (managed by Supabase), sign-in times | Supabase only; the apps never read other users' emails |
+| `profiles` | full name, avatar URL, role, onboarding status | the user. Therapists see their linked patients' names only through `get_my_active_patients()`. |
+| `patients` | patient code, condition type, creating therapist | the patient; actively linked therapists |
+| `therapist_patients` | which therapist treats which patient, with dates | the therapist |
+| `assignments` | prescriptions: exercise, sets, repetitions, rest, instructions | the patient (active prescriptions); linked therapists |
+| `rehab_sessions`, `session_exercises` | exercise sessions: times, completion, the dose at the time | the patient; linked therapists |
+| `scores`, `feedback` | movement scores and automated feedback | the patient; linked therapists |
+| `bout_scores` | the AI movement-quality estimate per bout of 5 repetitions, or why a bout wasn't scored | **linked therapists only**, never the patient. Written only by the robot for its own session, and immutable. |
+| `therapist_notes` | free-text clinical notes | linked therapists only, never the patient |
+| `devices`, `device_patient_links` | which robot is linked to which patient | nobody directly; only trusted server functions |
+| `session_pairings`, `pairing_attempts`, `robot_link_requests`, `robot_link_attempts` | keyed hashes (HMAC) of pairing codes and QR tokens, and attempt counts; never the codes themselves | nobody directly. Robot-link rows are deleted after 10 minutes. |
+
+## Camera Data Never Leaves the Robot
+
+The robot (Jetson) runs the pose service locally (`pose-service/`):
+
+- **Camera and depth frames and body keypoints are processed in memory only.** The pose service keeps the last few minutes of keypoints in a memory buffer (`FrameBuffer`, `pose_service/scoring.py`). It writes no images, video or coordinates to disk. Its own code makes no outbound network calls, and YOLO runs from a local, hash-pinned file with Ultralytics' offline settings (`pose_service/kinect_yolo.py`).
+- **The pose service listens only on `127.0.0.1`** and answers only the kiosk running on the same robot (`pose_service/server.py`).
+- **Only numbers are sent to Supabase:** for each bout of 5 repetitions, either the two scores (PO, CF) and the model's SHA-256, or the reason it wasn't scored, with the detected exercise code when another exercise was recognised (`kiosk/src/services/kiosk.ts`, `recordBoutScore`).
+- **The phone camera** is used only to scan the robot's QR code while the link screen is open. Nothing is recorded or saved, and the app doesn't request the microphone (`mobile/app/patient/link-robot.tsx`, `mobile/app.json`).
+
+Any future feature that stores images or video would need explicit justification, explicit consent, strict access controls and a defined retention period.
+
+## Linking a Robot to a Patient (QR)
+
+- The robot shows a QR code containing a random 256-bit token, valid for 60 seconds. The server stores only an HMAC of the token (`supabase/functions/_shared/pairing.ts`, `robotLinkPayload.ts`).
+- The patient scans it in the app. The server links that robot to the signed-in patient and confirms before moving a robot from another patient.
+- Between sessions, the robot's screen shows **no patient name** (`kiosk/src/components/RobotIdleView.tsx`). The patient's name appears on the robot only during their own session.
 
 ## Collect Only What Is Necessary
 
-MIRA follows the principle of **data minimization**:
-
-- Each data field must have a clear purpose tied to a project function.
-- Optional or "nice-to-have" health details are not collected.
-- Derived measurements (e.g. repetition counts, range-of-motion angles) are preferred over raw data.
+- Each stored field has a purpose tied to a project function.
+- Derived measurements (repetition counts, movement-quality estimates) are stored instead of raw data.
 - Data that is no longer needed should be deleted.
 
-## Camera and Video
+## Retention and Deletion (future work)
 
-- The MIRA robot may use a camera to analyze exercise movement in a later phase.
-- **Raw camera/video recordings are NOT stored by default.** Video should be processed in real time on the device, keeping only the derived metrics needed for monitoring.
-- Any future feature that stores images or video would require explicit justification, explicit user consent, strict access controls, and a defined retention period.
+Today, apart from the robot-link rows above, **data is kept until an administrator deletes it**. There's no automatic retention period, and no in-app way for a patient to export or delete their data. Removing a patient from a therapist ends the relationship but keeps the account and history.
 
-## Future Collection of Real Participant Data
+Planned before any wider use:
 
-Before any real participant data is collected, the project would require at minimum:
+- **A retention period** for each kind of data.
+- **An administrator procedure to delete or export one person's data**, including the immutable AI-output tables (`scores`, `bout_scores`), which can only be removed through a controlled administrator path.
+- **Deletion of the test participants' accounts and data after the project.**
+
+## Before Any Real Patient Data
+
+At minimum, the project would require:
 
 - **Informed consent** from each participant, explaining what is collected and why.
-- **Institutional and/or ethical approval** (e.g. a university research ethics board) where applicable.
-- A defined **data retention policy** specifying how long data is kept and how it is deleted.
-- A review of applicable legal and regulatory requirements.
-- A process for participants to withdraw and have their data removed where applicable.
+- **Institutional and/or ethical approval**, for example from a university research ethics board.
+- **A defined data retention policy** (see above).
+- **A review** of applicable legal and regulatory requirements.
+- **A way for participants to withdraw** and have their data removed.
+- **A separate Supabase project** for real data, apart from the demo and test project.
 
 ## Transparency
 
 Users should eventually be able to understand:
 
-- **What** data MIRA collects about them
-- **Why** each type of data is collected
-- **Who** can access it (e.g. only their assigned therapist)
-- **How long** it is kept
-- **How** to request access to or deletion of their data
+- **What** data MIRA collects about them, and **why**;
+- **Who** can access it (for example, only their linked therapist);
+- **How long** it is kept;
+- **How** to request access to or deletion of their data.
 
-A user-facing privacy notice is planned for a later phase, before any real users are involved.
+A user-facing privacy notice is planned before any real users are involved.
