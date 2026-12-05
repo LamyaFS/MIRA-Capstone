@@ -53,7 +53,6 @@ export const COMMAND_HELP: Record<VoiceCommandId, string> = {
   'pause-video': 'pause the demonstration video',
   'replay-video': 'replay the demonstration video',
   'cancel-countdown': 'cancel the countdown before the exercise',
-  'done-five': 'the patient finished 5 repetitions',
   'add-one': 'add one repetition to the count',
   'remove-one': 'remove one repetition from the count',
   'complete-set': 'finish this set',

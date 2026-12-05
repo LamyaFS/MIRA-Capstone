@@ -64,10 +64,13 @@ export function commandScore(heard: readonly string[], id: VoiceCommandId): numb
   return Math.max(0, ...COMMAND_PHRASES[id].map((phrase) => phraseScore(heard, tokens(phrase))));
 }
 
+// An exact phrase of exactly ONE active command runs it; a phrase shared by two
+// active commands runs neither (it goes to MIRA, or nothing happens).
 export function exactCommand(text: string, active: readonly VoiceCommandId[]): VoiceCommandId | null {
   const heard = tokens(text).join(' ');
   if (!heard) return null;
-  return active.find((id) => COMMAND_PHRASES[id].some((phrase) => tokens(phrase).join(' ') === heard)) ?? null;
+  const hits = [...new Set(active)].filter((id) => COMMAND_PHRASES[id].some((phrase) => tokens(phrase).join(' ') === heard));
+  return hits.length === 1 ? hits[0]! : null;
 }
 
 export function matchCommand(text: string, active: readonly VoiceCommandId[]): VoiceCommandId | null {
@@ -81,6 +84,6 @@ export function matchCommand(text: string, active: readonly VoiceCommandId[]): V
   const first = scored[0];
   if (!first || first.score < MIN_SCORE) return null;
   const second = scored[1];
-  if (second && first.score < 1 && first.score - second.score < MARGIN) return null;
+  if (second && first.score - second.score < MARGIN) return null; // too close (or a tie): run nothing
   return first.id;
 }

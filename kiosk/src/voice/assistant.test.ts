@@ -16,19 +16,19 @@ test('every voice command is described for the LLM', () => {
 });
 
 test('the turn carries the screen context and the commands once each', () => {
-  const body = buildTurn('how many are left', { screen: 'exercise in progress', exercise: 'Squat', set: 1, sets: 2, reps: 5, target: 10, lastScore: 38.5 }, ['done-five', 'end-session', 'done-five']);
+  const body = buildTurn('how many are left', { screen: 'exercise in progress', exercise: 'Squat', set: 1, sets: 2, reps: 5, target: 10, lastScore: 38.5 }, ['add-one', 'end-session', 'add-one']);
   assert.equal(body.screen, 'exercise in progress');
   assert.equal(body.lastScore, 38.5);
-  assert.deepEqual(body.commands.map((c) => c.id), ['done-five', 'end-session']);
-  assert.equal(body.commands[0]?.does, 'the patient finished 5 repetitions');
+  assert.deepEqual(body.commands.map((c) => c.id), ['add-one', 'end-session']);
+  assert.equal(body.commands[0]?.does, 'add one repetition to the count');
   assert.equal(buildTurn('hi', null, []).screen, 'unknown');
   assert.equal(buildTurn('hi', { screen: 'robot idle screen', status: 'Done for today.' }, []).status, 'Done for today.');
   assert.equal(buildTurn('hi', null, []).status, null);
 });
 
 test('answers are parsed strictly', () => {
-  assert.deepEqual(parseAnswer({ kind: 'command', command: 'done-five', reply: null, pause: false, report: null }), {
-    kind: 'command', command: 'done-five', reply: null, pause: false, report: null,
+  assert.deepEqual(parseAnswer({ kind: 'command', command: 'add-one', reply: null, pause: false, report: null }), {
+    kind: 'command', command: 'add-one', reply: null, pause: false, report: null,
   });
   assert.equal(parseAnswer({ kind: 'command', command: null }), null);
   assert.equal(parseAnswer({ kind: 'reply', reply: '  ' }), null);

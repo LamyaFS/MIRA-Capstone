@@ -20,7 +20,6 @@ import { instructionSteps } from '../lib/videoMedia';
 import { SET_COMPLETE_TEXT } from '../monitoring/cameraReps';
 import { analyzeBout, checkExercise, type BoutResult, type ExerciseCheck } from '../monitoring/boutAnalysis';
 import {
-  BOUT_REPETITIONS,
   boutWarningText,
   holdExpired,
   observeRepetitions,
@@ -439,16 +438,9 @@ export function ExecuteScreen({
   const handleEvent = (event: ProgressEvent) => {
     applyEvent(event);
   };
-  const addFive = () => {
-    let added = 0;
-    while (added < BOUT_REPETITIONS && applyEvent({ type: 'repetition' })) added += 1;
-    const after = progressRef.current;
-    if (added > 0 && setTargetReached(after) && !allSetsDone(after)) applyEvent({ type: 'set_complete' });
-  };
   const live = !busy && !done && !resting;
   useVoiceCommands([
     { id: 'skip-rest', run: () => endRest(), enabled: !busy && resting },
-    { id: 'done-five', run: addFive, enabled: live && !reached },
     { id: 'add-one', run: () => handleEvent({ type: 'repetition' }), enabled: live && !reached },
     { id: 'remove-one', run: () => handleEvent({ type: 'repetition_undo' }), enabled: live && progress.repetitionsInSet > 0 },
     { id: 'complete-set', run: () => handleEvent({ type: 'set_complete' }), enabled: live && reached },
