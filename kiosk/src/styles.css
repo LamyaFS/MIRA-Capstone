@@ -919,6 +919,7 @@ button.plan-item:active:not(:disabled) { background: var(--sky-soft); }
 .monitor-debug strong { color: #f5b94a; }
 .monitor-debug-big { font-size: 2rem; font-weight: 700; }
 .monitor-debug-probs { white-space: pre-wrap; }
+.monitor-debug-warn { color: #ff8a80; font-weight: 700; }
 .monitor-dev-on { background: #b26a00; color: #fff; border-color: #b26a00; }
 
 /* Camera repetition counting (VITE_MIRA_REP_COUNTING_ENABLED). */

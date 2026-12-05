@@ -19,6 +19,7 @@ import { dose, exerciseTitle } from '../lib/format';
 import { instructionSteps } from '../lib/videoMedia';
 import { SET_COMPLETE_TEXT } from '../monitoring/cameraReps';
 import { analyzeBout, checkExercise, type BoutResult, type ExerciseCheck } from '../monitoring/boutAnalysis';
+import type { BoutSaveOutcome } from '../monitoring/boutSave';
 import {
   boutWarningText,
   holdExpired,
@@ -261,7 +262,7 @@ interface ExecuteProps extends Position, SecondaryActions {
   // analysed bout of 5 repetitions; the runner saves it for the therapist.
   onBoutResult?: (bout: Bout, result: BoutResult) => void;
   scores?: readonly ScoredBout[];
-  lastBout?: { bout: Bout; result: BoutResult } | null; // debug overlay only (testing)
+  lastBout?: { bout: Bout; result: BoutResult; save?: BoutSaveOutcome | 'saving' } | null; // debug overlay only (testing)
   // `source` is shown on the results screen only; it is never sent to the server.
   onComplete: (values: { setsCompleted: number; repetitionsCompleted: number }, source: ProgressSource) => void;
 }

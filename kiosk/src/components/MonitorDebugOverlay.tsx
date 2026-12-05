@@ -10,6 +10,7 @@ import { topLabel } from '../monitoring/engine';
 import { EXERCISE_CODES, type RepLimit } from '../monitoring/types';
 import type { BoutResult, ExerciseCheck } from '../monitoring/boutAnalysis';
 import type { Bout } from '../monitoring/bouts';
+import { saveStatusText, type BoutSaveOutcome } from '../monitoring/boutSave';
 import type { CameraRepsDebug } from '../monitoring/useCameraReps';
 import type { MonitorDebug } from '../monitoring/useActivityMonitor';
 
@@ -71,7 +72,7 @@ export function MonitorDebugOverlay({
   debug: MonitorDebug | null;
   reps?: CameraRepsDebug | null;
   cameraSource?: string;
-  bout?: { bout: Bout; result: BoutResult } | null;
+  bout?: { bout: Bout; result: BoutResult; save?: BoutSaveOutcome | 'saving' } | null;
   stall?: ExerciseCheck | null;
 }) {
   const p = debug?.prediction ?? null;
@@ -123,17 +124,24 @@ export function MonitorDebugOverlay({
       {bout ? (
         <>
           <strong>
-            Last bout · set {bout.bout.setNumber} bout {bout.bout.boutNumber} · AI estimate (therapist only)
+            Last bout · set {bout.bout.setNumber} bout {bout.bout.boutNumber} · AI estimate
           </strong>
           <span className="monitor-debug-big">
             {bout.result.scored
-              ? `PO ${bout.result.po === null ? '—' : bout.result.po.toFixed(1)} · CF ${bout.result.cf === null ? '—' : bout.result.cf.toFixed(1)} · TS ${bout.result.ts.toFixed(1)}`
+              ? bout.result.model === 'mira15'
+                ? `MIRA15 · TS ${bout.result.ts.toFixed(1)} / 50${bout.result.lowConfidence ? ' · low confidence' : ''}`
+                : `KIMORE · PO ${bout.result.po === null ? '—' : bout.result.po.toFixed(1)} · CF ${bout.result.cf === null ? '—' : bout.result.cf.toFixed(1)} · TS ${bout.result.ts.toFixed(1)}${bout.result.lowConfidence ? ' · low confidence' : ''}`
               : `Not scored: ${NOT_SCORED[bout.result.reason] ?? bout.result.reason}`}
           </span>
           <span>
             Check {checkText(bout.result.check)} · {((bout.bout.endMs - bout.bout.startMs) / 1000).toFixed(1)} s
             {bout.result.scored ? ` · model ${bout.result.modelSha256.slice(0, 8)}` : ''}
           </span>
+          {bout.save ? (
+            <span className={typeof bout.save === 'object' && !bout.save.saved ? 'monitor-debug-warn' : undefined}>
+              {saveStatusText(bout.save)}
+            </span>
+          ) : null}
         </>
       ) : null}
       {stall ? <span>Stall check (12 s): {checkText(stall)}</span> : null}
