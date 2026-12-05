@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { COMMAND_PHRASES, exactCommand, matchCommand, phraseScore, similarity, tokens, wordMatch, type VoiceCommandId } from './match.ts';
 
 const PREPARE: VoiceCommandId[] = ['ready', 'back-to-plan', 'skip-exercise', 'play-audio', 'play-video', 'pause-video', 'replay-video'];
-const EXECUTE: VoiceCommandId[] = ['done-five', 'add-one', 'remove-one', 'skip-exercise', 'end-session'];
+const EXECUTE: VoiceCommandId[] = ['add-one', 'remove-one', 'complete-set', 'skip-exercise', 'end-session'];
 const PLAN: VoiceCommandId[] = ['continue-session', 'end-session'];
 const CONFIRM: VoiceCommandId[] = ['yes', 'no'];
 
@@ -36,8 +36,8 @@ test('loose wording and small mistakes still match', () => {
   assert.equal(matchCommand('im ready', PREPARE), 'ready');
   assert.equal(matchCommand('lets start the exercise', PREPARE), 'ready');
   assert.equal(matchCommand('end sessions', PLAN), 'end-session');
-  assert.equal(matchCommand('i finished five', EXECUTE), 'done-five');
-  assert.equal(matchCommand("i'm done", EXECUTE), 'done-five');
+  assert.equal(matchCommand('add one more', EXECUTE), 'add-one');
+  assert.equal(matchCommand('the set is done', EXECUTE), 'complete-set');
   assert.equal(matchCommand('read me the instructions', PREPARE), 'play-audio');
   assert.equal(matchCommand('yeah sure', CONFIRM), 'yes');
   assert.equal(matchCommand('no thanks', CONFIRM), 'no');
@@ -46,7 +46,8 @@ test('loose wording and small mistakes still match', () => {
 test('only commands on the current screen can match', () => {
   assert.equal(matchCommand('end the session', PREPARE), null);
   assert.equal(matchCommand('yes', EXECUTE), null);
-  assert.equal(matchCommand('done', ['complete-exercise', 'end-session']), 'complete-exercise');
+  assert.equal(matchCommand("i'm done", ['complete-exercise', 'end-session']), 'complete-exercise');
+  assert.equal(matchCommand('done', ['complete-exercise', 'end-session']), null, '"done" alone is too generic');
 });
 
 test('what the Jetson microphone really produced does not trigger the wrong thing', () => {
@@ -70,8 +71,50 @@ test('unrelated speech does not trigger anything', () => {
   }
 });
 
-test('equal matches go to the first registered command', () => {
-  assert.equal(matchCommand('skip', ['skip-rest', 'skip-exercise']), 'skip-rest');
+test('a phrase shared by two active commands runs neither', () => {
+  assert.equal(matchCommand('continue', ['resume', 'next']), null);
+  assert.equal(exactCommand('continue', ['resume', 'next']), null);
+  assert.equal(exactCommand('continue', ['next']), 'next');
+});
+
+test('"skip" during the rest never skips the exercise without asking', () => {
+  const REST: VoiceCommandId[] = ['skip-rest', 'skip-exercise', 'end-session'];
+  assert.equal(matchCommand('skip rest', REST), 'skip-rest');
+  assert.equal(matchCommand('skip', REST), 'skip-exercise'); // asks for confirmation first
+});
+
+test('counting needs an explicit phrase: "done" or "five" never adds repetitions', () => {
+  for (const text of ['done', 'five', 'next', 'completed', "i'm done", 'i finished five']) {
+    assert.notEqual(matchCommand(text, EXECUTE), 'add-one', text);
+    assert.notEqual(exactCommand(text, EXECUTE), 'add-one', text);
+  }
+  assert.equal(Object.hasOwn(COMMAND_PHRASES, 'done-five'), false);
+});
+
+// Commands registered on the same screen at the same time (components/*.tsx).
+const SCREENS: Record<string, VoiceCommandId[]> = {
+  idle: ['start'],
+  plan: ['continue-session', 'finish-session', 'end-session'],
+  prepare: ['ready', 'back-to-plan', 'skip-exercise', 'play-audio', 'stop-audio', 'play-video', 'pause-video', 'replay-video'],
+  countdown: ['cancel-countdown'],
+  live: ['add-one', 'remove-one', 'complete-set', 'complete-exercise', 'skip-exercise', 'end-session'],
+  rest: ['skip-rest', 'skip-exercise', 'end-session'],
+  result: ['next'],
+  summary: ['finish'],
+  confirm: ['yes', 'no'],
+};
+
+test('no phrase belongs to two commands on the same screen', () => {
+  for (const [screen, ids] of Object.entries(SCREENS)) {
+    const owner = new Map<string, VoiceCommandId>();
+    for (const id of ids) {
+      for (const phrase of COMMAND_PHRASES[id]) {
+        const key = tokens(phrase).join(' ');
+        assert.ok(!owner.has(key) || owner.get(key) === id, `${screen}: "${phrase}" is both ${owner.get(key)} and ${id}`);
+        owner.set(key, id);
+      }
+    }
+  }
 });
 
 test('phrase scores stay within 0-1 and exact phrases score 1', () => {

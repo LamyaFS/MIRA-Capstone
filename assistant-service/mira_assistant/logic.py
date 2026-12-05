@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import json
 import logging
 import re
-import threading
-import time
-from pathlib import Path
 
 from .llm import Llm
 from .safety import REST_REPLY, fatigue, red_flag, red_flag_reply, safe_reply
@@ -81,43 +77,23 @@ def parrots(reply: str, said: str) -> bool:
     return sum(word in heard for word in answer) / len(answer) >= 0.8
 
 
-class Reports:
-    def __init__(self, path: str):
-        self.path = path
-        self._lock = threading.Lock()
-
-    def add(self, category: str, turn: dict) -> None:
-        if not self.path:
-            return
-        row = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "category": category, "said": turn["text"],
-               "screen": turn["screen"], "exercise": turn["exercise"], "set": turn["set"]}
-        try:
-            with self._lock:
-                Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-                with open(self.path, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(row) + "\n")
-        except OSError as error:
-            log.warning("could not write the reports file: %s", error)
-
-
 def answer(kind: str, command: str | None = None, reply: str | None = None, pause: bool = False,
            report: str | None = None) -> dict:
     return {"kind": kind, "command": command, "reply": reply, "pause": pause, "report": report}
 
 
+# Safety and fatigue turns are answered with fixed replies and pause the
+# exercise. Nothing the patient says is stored (no reports file).
 class Assistant:
-    def __init__(self, llm: Llm, reports: Reports):
+    def __init__(self, llm: Llm):
         self.llm = llm
-        self.reports = reports
 
     def turn(self, turn: dict) -> dict:
         text = turn["text"]
         category = red_flag(text)
         if category is not None:
-            self.reports.add(category, turn)
             return answer("safety", reply=red_flag_reply(category), pause=True, report=category)
         if fatigue(text):
-            self.reports.add("fatigue", turn)
             return answer("rest", reply=REST_REPLY, pause=True, report="fatigue")
         result = self.llm.ask(text, turn)
         if result is None:

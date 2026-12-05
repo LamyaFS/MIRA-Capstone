@@ -13,6 +13,13 @@ import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 import { normalizeRestSeconds } from '../execution/restBetweenSets';
 import { supabase } from '../lib/supabase';
 import type { BoutResult } from '../monitoring/boutAnalysis';
+import {
+  boutScoreBody,
+  saveWithRetries,
+  SAVE_TIMEOUT_MS,
+  type BoutSaveOutcome,
+  type SaveAttempt,
+} from '../monitoring/boutSave';
 import { parseRobotState, type RobotState } from '../robot/robotState';
 import type {
   KioskSession,
@@ -108,15 +115,17 @@ export async function fetchMyKioskName(userId: string): Promise<string | null> {
 
 type InvokeResult =
   | { ok: true; data: unknown }
-  | { ok: false; message: string; code: string | null; retryAfterSeconds?: number };
+  // status: the HTTP status of an error response; network: no response at all (offline or timed out).
+  | { ok: false; message: string; code: string | null; retryAfterSeconds?: number; status?: number; network?: boolean };
 
 // Calls a trusted Edge Function with the kiosk's session token. Edge Functions
 // return deliberately safe, user-facing messages; anything else is generic.
-async function invoke(name: string, body: Record<string, unknown>): Promise<InvokeResult> {
+async function invoke(name: string, body: Record<string, unknown>, timeout?: number): Promise<InvokeResult> {
   try {
-    const { data, error } = await supabase.functions.invoke(name, { body });
+    const { data, error } = await supabase.functions.invoke(name, { body, ...(timeout ? { timeout } : {}) });
     if (!error) return { ok: true, data };
     if (error instanceof FunctionsHttpError) {
+      const status = typeof error.context?.status === 'number' ? (error.context.status as number) : undefined;
       try {
         const payload: unknown = await error.context.json();
         if (isRecord(payload) && typeof payload.error === 'string') {
@@ -126,17 +135,18 @@ async function invoke(name: string, body: Record<string, unknown>): Promise<Invo
             message: payload.error,
             code: typeof payload.code === 'string' ? payload.code : null,
             ...(typeof retry === 'number' && Number.isFinite(retry) ? { retryAfterSeconds: retry } : {}),
+            ...(status !== undefined ? { status } : {}),
           };
         }
       } catch {
         // fall through
       }
-      return { ok: false, message: GENERIC, code: null };
+      return { ok: false, message: GENERIC, code: null, ...(status !== undefined ? { status } : {}) };
     }
-    if (error instanceof FunctionsFetchError) return { ok: false, message: OFFLINE, code: null };
+    if (error instanceof FunctionsFetchError) return { ok: false, message: OFFLINE, code: null, network: true };
     return { ok: false, message: GENERIC, code: null };
   } catch {
-    return { ok: false, message: GENERIC, code: null };
+    return { ok: false, message: GENERIC, code: null, network: true };
   }
 }
 
@@ -219,33 +229,23 @@ export async function updateSession(request: SessionUpdateRequest): Promise<Sess
 
 // Exercise check + AI movement-quality result of one bout (5 repetitions),
 // saved for the therapist (kiosk-session record_bout_score; the database
-// accepts it only for this robot's own session). A "different exercise" bout
-// carries the detected exercise. Silent: returns false on any failure and
-// never throws; nothing is shown.
+// accepts it only for this robot's own session). The body is built by
+// boutScoreBody (MIRA15: TS only; KIMORE: PO + CF). Never throws: network
+// errors, timeouts and 5xx are retried twice, and the outcome is returned for
+// the debug overlay and the console. The patient never sees it.
 export async function recordBoutScore(
   sessionId: string,
   sequenceNumber: number,
   setNumber: number,
   boutNumber: number,
   result: BoutResult,
-): Promise<boolean> {
-  const body: Record<string, unknown> = {
-    action: 'record_bout_score',
-    session_id: sessionId,
-    sequence_number: sequenceNumber,
-    set_number: setNumber,
-    bout_number: boutNumber,
-    scored: result.scored,
-  };
-  if (result.scored) {
-    Object.assign(body, { po: result.po, cf: result.cf, model_sha256: result.modelSha256 });
-  } else {
-    body.reason = result.reason;
-    if (result.reason === 'different_exercise') body.detected_exercise = result.check.detected;
-  }
-  try {
-    return (await invoke('kiosk-session', body)).ok;
-  } catch {
-    return false;
-  }
+): Promise<BoutSaveOutcome> {
+  const body = boutScoreBody(sessionId, sequenceNumber, setNumber, boutNumber, result);
+  return saveWithRetries(async (): Promise<SaveAttempt> => {
+    const r = await invoke('kiosk-session', body, SAVE_TIMEOUT_MS);
+    if (r.ok) {
+      return { ok: true, already: isRecord(r.data) && r.data.already === true };
+    }
+    return { ok: false, status: r.status ?? null, code: r.code, network: r.network === true };
+  });
 }

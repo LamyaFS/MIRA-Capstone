@@ -23,6 +23,7 @@ import { monitorConfig } from '../monitoring/env';
 import type { BoutResult } from '../monitoring/boutAnalysis';
 import type { Bout } from '../monitoring/bouts';
 import { recordBoutScore, updateSession } from '../services/kiosk';
+import type { BoutSaveOutcome } from '../monitoring/boutSave';
 import type { KioskSession, KioskSessionExercise, SessionUpdateRequest, SessionUpdateResult } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Countdown } from './Countdown';
@@ -75,22 +76,31 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
 
   // Bouts (VITE_MIRA_BOUTS_ENABLED): the live screen checks and scores every
   // bout of 5 repetitions in the background; each result is saved here for the
-  // therapist with its own silent call. Never awaited by the session flow,
-  // never shown to the patient as a score, and any failure is ignored.
+  // therapist with its own call. Never awaited by the session flow. A failed
+  // save is retried (network/5xx), then shown only in the debug overlay
+  // ("score not saved: <reason>") and the console; the patient sees nothing.
   const [boutConfig] = useState(() => monitorConfig());
   const boutsEnabled = boutConfig.bouts;
-  const [lastBout, setLastBout] = useState<{ bout: Bout; result: BoutResult } | null>(null); // debug overlay only
+  const [lastBout, setLastBout] = useState<{ bout: Bout; result: BoutResult; save?: BoutSaveOutcome | 'saving' } | null>(null); // debug overlay only
   const [boutScores, setBoutScores] = useState<Record<number, ScoredBout[]>>({});
   const saveBout = (exercise: KioskSessionExercise, bout: Bout, result: BoutResult) => {
     const sessionId = session.sessionId;
-    setLastBout({ bout, result });
+    setLastBout({ bout, result, save: 'saving' });
     setBoutScores((known) => ({ ...known, [exercise.sequenceNumber]: [...(known[exercise.sequenceNumber] ?? []), { bout, result }] }));
     void (async () => {
+      let save: BoutSaveOutcome;
       try {
-        await recordBoutScore(sessionId, exercise.sequenceNumber, bout.setNumber, bout.boutNumber, result);
+        save = await recordBoutScore(sessionId, exercise.sequenceNumber, bout.setNumber, bout.boutNumber, result);
       } catch {
-        // Ignored: bouts must never affect the session.
+        save = { saved: false, reason: 'unknown', attempts: 1 }; // never affects the session
       }
+      if (!save.saved) {
+        // No patient data: the exercise position and the reason only.
+        console.warn('MIRA: bout score not saved', {
+          exercise: exercise.sequenceNumber, set: bout.setNumber, bout: bout.boutNumber, reason: save.reason, attempts: save.attempts,
+        });
+      }
+      setLastBout((shown) => (shown && shown.bout === bout ? { ...shown, save } : shown));
     })();
   };
 

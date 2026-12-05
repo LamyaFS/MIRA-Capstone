@@ -116,7 +116,9 @@ def main(argv: list[str] | None = None) -> int:
         whisper = TranscribeWorker(Transcriber(config.whisper_url, config.sample_rate, config.min_audio_ms,
                                                config.min_rms), lambda u: listener.deliver(u))
     listener = Listener(config, grammar, events,
-                        on_utterance=lambda u: log.info("heard %r (%.2f, %s)", u.text, u.confidence, u.source),
+                        # Never log what was said: only its size and source.
+                        on_utterance=lambda u: log.info("heard %d words (%.2f, %s)", len(u.text.split()),
+                                                        u.confidence, u.source),
                         whisper=whisper)
     if whisper is not None:
         whisper.start()

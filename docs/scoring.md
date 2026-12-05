@@ -1,9 +1,11 @@
 # MIRA — exercise check and movement-quality score per bout (AI estimate)
 
 > Status: built behind a kiosk flag, **OFF by default** (`VITE_MIRA_BOUTS_ENABLED`).
-> Scores also need `[scoring] enabled = true` in the pose service; the exercise check
-> doesn't. **Not tested on the Jetson.**
-> **Not clinically validated:** an AI estimate for the therapist; the patient never sees a score.
+> **Active model for the presentation: MIRA15** (`[mira15] enabled = true`; see
+> [MIRA15](#mira15-active-model)). The KIMORE models below stay in the code, switched off
+> (`[scoring] enabled = false`); only one scorer can be on. The exercise check needs neither.
+> **Not clinically validated:** an AI estimate. The therapist app shows it; the robot
+> speaks a short version to the patient after each bout.
 
 ## What it does
 
@@ -17,14 +19,23 @@
       frames. If another exercise has **≥ 0.9** confidence, the bout is **not scored**
       (`different_exercise`), and MIRA shows and says:
       *"That didn't look like Squat. Please follow the exercise on the screen."*
-   2. **Otherwise the bout is scored** with that exercise's KIMORE scoring model:
-      **PO** (0–15), **CF** (0–35), **TS** (= PO + CF, 0–50), or **"not scored"** with
-      a reason.
-3. The kiosk saves **one row per bout** through `kiosk-session` (`record_bout_score`).
+   2. **Otherwise the bout is scored:** with **MIRA15**, a total score **TS** (0–50),
+      possibly marked **low confidence**; with the **KIMORE** models (off),
+      **PO** (0–15), **CF** (0–35), **TS** (= PO + CF). Or **"not scored"** with a reason.
+   3. **MIRA speaks a short line** (`kiosk/src/execution/scoreSpeech.ts`), for example
+      *"You scored 37 out of 50. Good work. Try moving a little slower."*; a low-confidence bout is
+      *"About 21 out of 50. That's a rough estimate, as I couldn't see all of you."*
+3. The kiosk saves **one row per bout** through `kiosk-session` (`record_bout_score`):
+   MIRA15 sends `model: "mira15"` + `ts`; KIMORE sends `po` + `cf` (never `ts`, the
+   database computes it). PO/CF are never sent as null. Network errors, timeouts and 5xx
+   are retried twice (2 s, 6 s); a failure shows as *"Score not saved: <reason>"* in the
+   debug overlay and the console, never on the patient's screen.
    A correction (−1 / +1) after a bout was sent doesn't change it.
-4. **The therapist app** shows each bout's PO / CF / TS, **each set's average** and the
-   **exercise average** (means of the scored bouts), labelled **"AI estimate"**.
-   A different-exercise bout says which exercise it looked like.
+4. **The therapist app** shows each bout's **TS out of 50** (older KIMORE rows also
+   PO / CF), a **"Low confidence"** tag on rough estimates, **each set's average** and the
+   **exercise average** (mean TS of the scored bouts, low-confidence ones included and
+   counted), labelled **"AI estimate"**. A different-exercise bout says which exercise
+   it looked like.
 5. **The therapist's editor** shows a hint (not enforced): *"Tip: use multiples of 5.
    Every 5 repetitions are scored together; leftover repetitions aren't scored."*
 
@@ -48,7 +59,26 @@ The **stall check** covers that case.
 A warning never changes counts, results or the session. The bout is still saved
 (as `different_exercise`) even when the gate stops its warning.
 
-## Models
+## MIRA15 (active model)
+
+Sara's ensemble (branch `mira-voice-scoring`, merged into `feat/presentation-voice`).
+
+| Item | Value |
+|---|---|
+| Code | The MIRA15 release (`integration/mira_scoring_api.py`, `rehab15/`, `configs/`) under `[mira15] root` on the Jetson (`/home/jetson/mira_dashboard/MIRA15`), used as Sara provided it. The adapter `pose_service/mira15.py` imports it from there. **Known gap:** this code is not in the repo, so it isn't reviewed, tested or versioned with MIRA. Bringing it into `pose-service` (code only; weights stay outside git) is a later task. |
+| Weights (never in git) | `runs/all_seed145`, `all_seed146`, `all_seed147`, each with `ex*/best.pt` (3 models, averaged by the release) |
+| Pinning | `[mira15] checkpoint_sha256sums`: the `sha256sum` line of every `ex*/best.pt` (path absolute under `root`, or relative to it). Checked **before** any checkpoint is loaded; a missing list, or a missing, extra or changed checkpoint, refuses to start. The SHA-256 of all checkpoints together (in `run_dirs` order) is saved with each bout as `model_sha256`. |
+| Input | YOLO COCO-17 keypoints lifted to 3D with the Kinect depth (`rehab15.depth`), 15 joints, colour image |
+| Output | **TS 0–50 only** (no PO/CF), clamped and rounded to 0.1; the spread between the 3 models; `valid` |
+| Low confidence | The release's `valid` is false, **or** the bout was `not_visible` for the KIMORE rules (a joint seen in under 80% of frames). Such a bout is still scored by MIRA15, but **without the exercise check**. |
+| Not scored | The release gives no score (`not_visible`), it fails (`unavailable`), `too_short`, `too_long`, `two_people`, or `different_exercise` |
+| Local file | Each result is appended to `[mira15] results_file` (`mira15_scores.jsonl`): time, exercise, score, spread, validity, frame count. No names or ids. |
+
+**Accuracy: evaluation TBD from Sara.** There is no MIRA15 evaluation in this repo. Don't
+quote a MIRA15 accuracy until Sara provides one; the KIMORE numbers below are **not**
+MIRA15's.
+
+## KIMORE models (kept, switched off)
 
 | Item | Value |
 |---|---|
@@ -116,18 +146,24 @@ repetitions, so these checks apply to bouts directly:
   | `different_exercise` | The activity model on the whole bout says another exercise with ≥ 0.9 confidence |
   | `unavailable` | The scoring models are off, or the bout is outside the buffer |
 
-## Storage and access (`supabase/migrations/20261120120000_bout_scores.sql`)
+## Storage and access (`supabase/migrations/20261120120000_bout_scores.sql`, `20261205120000_bout_scores_total_only.sql`)
 
-This migration replaced the earlier `set_scores` one **in place**: it was never on
-the hosted database.
+The first migration replaced the earlier `set_scores` one **in place** (it was never
+on the hosted database). The second one is new because the first **is** on hosted.
 
-- **`public.bout_scores`:** one row per (session exercise, set, bout). Either PO / CF
-  (TS computed by the database) and the model's SHA-256; or not scored with its
-  reason. **`detected_exercise`** (E1–E5) is set **only** for `different_exercise`
+- **`public.bout_scores`:** one row per (session exercise, set, bout). A scored row is
+  either **KIMORE** (`model_kind = 'kimore'`: PO + CF, TS = PO + CF computed by the
+  database) or **MIRA15** (`model_kind = 'mira15'`: TS only, PO/CF empty), with the
+  model's SHA-256 and **`low_confidence`**. One CHECK constraint allows only these two
+  shapes. A not-scored row has no score, no model and its reason. Rows written before
+  the second migration were backfilled as `kimore`. **`detected_exercise`** (E1–E5) is set **only** for `different_exercise`
   rows, and can't be the assigned exercise.
 - **Immutable.**
-- **Writing:** only `kiosk_record_bout_score`, called by `kiosk-session`
-  (`record_bout_score`), for a session bound to the **calling robot's own device**:
+- **Writing:** only `kiosk_record_bout_score` (14 arguments: model kind, PO, CF, TS,
+  low confidence, …), called by `kiosk-session` (`record_bout_score`), for a session
+  bound to the **calling robot's own device**. The old 11-argument signature remains as
+  a KIMORE-only wrapper until a later clean-up, so the deployed function keeps working
+  between the migration and its redeploy.
   - while the session is active, or **up to 10 minutes after it completed**;
   - the set must fit the prescription, and the bout number must be at most
     **prescribed repetitions ÷ 5** (rounded down);
@@ -139,10 +175,10 @@ the hosted database.
 
 | Setting / place | What happens |
 |---|---|
-| `VITE_MIRA_BOUTS_ENABLED=true` | The live screen tracks bouts, analyses each one in the background (one at a time), runs the stall check and the warnings; the session runner saves each result in a detached task. Failures are ignored; it never uses the busy state or on-screen errors. Replaces `VITE_MIRA_SCORING_ENABLED`. |
-| Debug overlay (`VITE_MIRA_MONITOR_DEBUG`, testing only) | The last bout (set, bout, PO / CF / TS or the reason, the check with its confidence, its length) and the last stall check |
-| Therapist app, session detail | Per exercise and set: "Bout 1 (reps 1–5) · PO 12.3 · CF 27.0 · TS 39.3", "Bout 2 (reps 6–10) · Not scored: looked like Lateral Trunk Tilt", "Set average (N scored bouts) · …", and "Exercise average (N scored bouts) · …", labelled **AI estimate**, with a note on the typical error |
-| Patient | Never a score. Only the wrong-exercise warning (banner and voice) on the robot. |
+| `VITE_MIRA_BOUTS_ENABLED=true` | The live screen tracks bouts, analyses each one in the background (one at a time), runs the stall check and the warnings, speaks the score; the session runner saves each result in a detached task with retries. A failed save never uses the busy state or on-screen errors. Replaces `VITE_MIRA_SCORING_ENABLED`. |
+| Debug overlay (`VITE_MIRA_MONITOR_DEBUG`, testing only) | The last bout (set, bout, "MIRA15 · TS x / 50 · low confidence" or "KIMORE · PO · CF · TS", or the reason; the check with its confidence; its length), the save state ("Saving score…", "Score saved", "Score not saved: <reason> (N tries)") and the last stall check |
+| Therapist app, session detail | Per exercise and set: "Bout 1 (reps 1–5) · TS 37.4 / 50" with a **Low confidence** tag where it applies, older rows "… · PO 12.3 · CF 27.0 · TS 39.3 / 50", "Bout 2 (reps 6–10) · Not scored: looked like Lateral Trunk Tilt", "Set average (N scored bouts, M low confidence) · TS … / 50" and "Exercise average (…)", labelled **AI estimate**, with a note that MIRA15's accuracy has not been evaluated yet. Before the second migration it reads the old columns. |
+| Patient | Hears a short spoken line after each bout (score out of 50, kind wording, "rough estimate" when low confidence); never sees the numbers on screen. Also the wrong-exercise warning (banner and voice). |
 
 ## Limits and risks
 
@@ -150,8 +186,9 @@ the hosted database.
    gives YOLO keypoints lifted with depth. Scores may shift. This is untested.
 2. **Bout boundaries come from the counted repetitions.** A late or missed count
    moves a boundary. Taps by a helper are timed when tapped.
-3. **Accuracy:** about ±5 points out of 50 on new people (5-fold). It's an estimate
-   to support the therapist, not a clinical score.
+3. **Accuracy:** MIRA15 — **evaluation TBD from Sara**. KIMORE — about ±5 points out
+   of 50 on new people (5-fold). Either way it's an estimate, not a clinical score.
+   Spoken scores reach the patient directly, so the wording stays kind and short.
 4. **E1 is the weakest** (R² 0.43).
 5. **Consistency** (the same bout twice) and **sensitivity** (good vs poor) are
    checked live in the Jetson kit's `STEPS.md`.
@@ -171,4 +208,8 @@ the hosted database.
 | `supabase/functions/kiosk-session/validate.test.ts` | `record_bout_score` fields, ranges and the detected exercise |
 | `kiosk/src/monitoring/bouts.test.ts` | Bouts of 5, leftovers, corrections never resend a bout, the warning gate, the 8 s hold, the stall check, and the squat demo (2 sets × 10: one warning only) |
 | `kiosk/src/monitoring/boutAnalysis.test.ts` | Strict parsing, time conversion, retry when busy, never throws, background-only wiring, the flag |
-| `mobile/src/lib/boutScores.test.ts` | Bout lines, set and exercise averages of scored bouts only, the detected exercise name, the editor hint, no patient screen uses scores |
+| `mobile/src/lib/boutScores.test.ts` | Bout lines (MIRA15 TS / 50, older PO/CF rows), the low-confidence tag and counts, set and exercise averages of scored bouts only, the note, the pre-migration column fallback, the detected exercise name, the editor hint, no patient screen uses scores |
+| `shared/fixtures/bout-scores.json` | One fixture for both sides: each pose-service answer, and the exact body the kiosk must send (`kiosk/src/monitoring/boutSave.test.ts`) and `kiosk-session` must accept (`validate.test.ts`) |
+| `kiosk/src/monitoring/boutSave.test.ts` | MIRA15 sends TS only (never null PO/CF), KIMORE never sends TS, retries only for network/timeout/5xx, the overlay save line |
+| `supabase/tests/database/bout_scores_total_only.test.sql` | 50 checks: both shapes, the constraint, low confidence, the new and the old (wrapper) signature, the backfill, column grants |
+| `pose-service/tests/test_mira15.py` | The adapter with a fake release; the checkpoint pin (missing list, changed, missing or extra file) refused before loading; config, including pasted `sha256sum` output. Real models with `MIRA15_ROOT`. |

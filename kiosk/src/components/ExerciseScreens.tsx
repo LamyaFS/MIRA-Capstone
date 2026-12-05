@@ -19,8 +19,8 @@ import { dose, exerciseTitle } from '../lib/format';
 import { instructionSteps } from '../lib/videoMedia';
 import { SET_COMPLETE_TEXT } from '../monitoring/cameraReps';
 import { analyzeBout, checkExercise, type BoutResult, type ExerciseCheck } from '../monitoring/boutAnalysis';
+import type { BoutSaveOutcome } from '../monitoring/boutSave';
 import {
-  BOUT_REPETITIONS,
   boutWarningText,
   holdExpired,
   observeRepetitions,
@@ -262,7 +262,7 @@ interface ExecuteProps extends Position, SecondaryActions {
   // analysed bout of 5 repetitions; the runner saves it for the therapist.
   onBoutResult?: (bout: Bout, result: BoutResult) => void;
   scores?: readonly ScoredBout[];
-  lastBout?: { bout: Bout; result: BoutResult } | null; // debug overlay only (testing)
+  lastBout?: { bout: Bout; result: BoutResult; save?: BoutSaveOutcome | 'saving' } | null; // debug overlay only (testing)
   // `source` is shown on the results screen only; it is never sent to the server.
   onComplete: (values: { setsCompleted: number; repetitionsCompleted: number }, source: ProgressSource) => void;
 }
@@ -439,16 +439,9 @@ export function ExecuteScreen({
   const handleEvent = (event: ProgressEvent) => {
     applyEvent(event);
   };
-  const addFive = () => {
-    let added = 0;
-    while (added < BOUT_REPETITIONS && applyEvent({ type: 'repetition' })) added += 1;
-    const after = progressRef.current;
-    if (added > 0 && setTargetReached(after) && !allSetsDone(after)) applyEvent({ type: 'set_complete' });
-  };
   const live = !busy && !done && !resting;
   useVoiceCommands([
     { id: 'skip-rest', run: () => endRest(), enabled: !busy && resting },
-    { id: 'done-five', run: addFive, enabled: live && !reached },
     { id: 'add-one', run: () => handleEvent({ type: 'repetition' }), enabled: live && !reached },
     { id: 'remove-one', run: () => handleEvent({ type: 'repetition_undo' }), enabled: live && progress.repetitionsInSet > 0 },
     { id: 'complete-set', run: () => handleEvent({ type: 'set_complete' }), enabled: live && reached },

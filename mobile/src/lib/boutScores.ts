@@ -1,8 +1,11 @@
 // AI movement-quality estimates per BOUT of 5 repetitions (therapist app only;
 // docs/scoring.md). Within a set, repetitions 1-5 are bout 1, 6-10 bout 2, and
-// so on; leftover repetitions are not scored. PO 0-15, CF 0-35, TS = PO + CF
-// (0-50), from the KIMORE scoring models on the robot. 5-fold subject-independent
-// accuracy on KIMORE: MAE 4.3-5.5 / 50, R2 0.43-0.65. Never shown to patients.
+// so on; leftover repetitions are not scored. Two models write bout_scores:
+// * MIRA15 (active): a total score only, TS 0-50. Accuracy evaluation pending.
+// * KIMORE (older rows): PO 0-15 + CF 0-35 = TS. 5-fold subject-independent
+//   accuracy on KIMORE: MAE 4.3-5.5 / 50, R2 0.43-0.65.
+// Either can be a rough, LOW-CONFIDENCE estimate (tagged). Averages use TS.
+// The therapist app shows them; the robot speaks the score to the patient.
 
 export interface BoutScore {
   sessionExerciseId: string;
@@ -12,13 +15,24 @@ export interface BoutScore {
   po: number | null;
   cf: number | null;
   ts: number | null;
+  model: 'kimore' | 'mira15' | null; // scored rows only
+  lowConfidence: boolean;
   reason: string | null;
   detectedExercise: string | null; // E1-E5, only for "different exercise"
 }
 
 export const AI_ESTIMATE = 'AI estimate';
-export const BOUT_SCORE_NOTE =
-  'AI estimate per 5 repetitions, from KIMORE-trained models (typical error about 5 points out of 50). Not a clinical assessment.';
+export const LOW_CONFIDENCE = 'Low confidence';
+const NOTE_MIRA15 =
+  'AI estimate per 5 repetitions: a total score out of 50. "Low confidence" marks a rough estimate '
+  + '(for example the patient was only partly in view). Its accuracy has not been evaluated yet. Not a clinical assessment.';
+const NOTE_KIMORE =
+  'Scores with PO and CF come from the earlier KIMORE-trained models (typical error about 5 points out of 50).';
+
+// The note under the exercises; the KIMORE sentence only when such rows are shown.
+export function boutScoreNote(scores: BoutScore[]): string {
+  return scores.some((s) => s.scored && s.model === 'kimore') ? `${NOTE_MIRA15} ${NOTE_KIMORE}` : NOTE_MIRA15;
+}
 
 // MIRA exercise names (public.exercises), for "looked like ..." lines.
 export const EXERCISE_NAMES: Record<string, string> = {
@@ -47,35 +61,50 @@ function notScoredText(s: BoutScore): string {
   return NOT_SCORED_LABELS[s.reason ?? ''] ?? 'unknown reason';
 }
 
-// "Bout 1 (reps 1–5) · PO 12.3 · CF 27.0 · TS 39.3" or "Bout 2 (reps 6–10) · Not scored: looked like Lateral Trunk Tilt"
+const isScored = (s: BoutScore) => s.scored && s.ts !== null;
+
+// "Bout 1 (reps 1–5) · TS 37.4 / 50" (MIRA15), "… · PO 12.3 · CF 27.0 · TS 39.3 / 50" (KIMORE),
+// or "Bout 2 (reps 6–10) · Not scored: looked like Lateral Trunk Tilt". The low-confidence
+// tag is shown next to the line (BoutScoresList), not in it.
 export function formatBoutScore(s: BoutScore): string {
   const first = (s.boutNumber - 1) * 5 + 1;
   const label = `Bout ${s.boutNumber} (reps ${first}–${first + 4})`;
-  if (s.scored && s.po !== null && s.cf !== null && s.ts !== null) {
-    return `${label} · PO ${one(s.po)} · CF ${one(s.cf)} · TS ${one(s.ts)}`;
+  if (isScored(s)) {
+    const parts = s.po !== null && s.cf !== null ? ` · PO ${one(s.po)} · CF ${one(s.cf)}` : '';
+    return `${label}${parts} · TS ${one(s.ts as number)} / 50`;
   }
   return `${label} · Not scored: ${notScoredText(s)}`;
 }
 
 export interface Average {
-  po: number;
-  cf: number;
   ts: number;
-  bouts: number;
+  bouts: number; // scored bouts in the mean
+  lowConfidence: number; // of which low confidence
+  po: number | null; // PO/CF means only when every scored bout has them (older KIMORE rows)
+  cf: number | null;
 }
 
-// Mean of the SCORED bouts (null when none was scored).
+const mean = (values: number[]) => Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 10) / 10;
+
+// Mean TS of the SCORED bouts, low-confidence ones included and counted (null when none was scored).
 export function averageOf(scores: BoutScore[]): Average | null {
-  const scored = scores.filter((s) => s.scored && s.po !== null && s.cf !== null);
+  const scored = scores.filter(isScored);
   if (scored.length === 0) return null;
-  const mean = (values: number[]) => Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 10) / 10;
-  const po = mean(scored.map((s) => s.po as number));
-  const cf = mean(scored.map((s) => s.cf as number));
-  return { po, cf, ts: Math.round((po + cf) * 10) / 10, bouts: scored.length };
+  const withParts = scored.every((s) => s.po !== null && s.cf !== null);
+  return {
+    ts: mean(scored.map((s) => s.ts as number)),
+    bouts: scored.length,
+    lowConfidence: scored.filter((s) => s.lowConfidence).length,
+    po: withParts ? mean(scored.map((s) => s.po as number)) : null,
+    cf: withParts ? mean(scored.map((s) => s.cf as number)) : null,
+  };
 }
 
+// "Set average (2 scored bouts, 1 low confidence) · TS 37.0 / 50"
 export function formatAverage(prefix: string, avg: Average): string {
-  return `${prefix} (${avg.bouts} scored ${avg.bouts === 1 ? 'bout' : 'bouts'}) · PO ${one(avg.po)} · CF ${one(avg.cf)} · TS ${one(avg.ts)}`;
+  const low = avg.lowConfidence > 0 ? `, ${avg.lowConfidence} low confidence` : '';
+  const parts = avg.po !== null && avg.cf !== null ? ` · PO ${one(avg.po)} · CF ${one(avg.cf)}` : '';
+  return `${prefix} (${avg.bouts} scored ${avg.bouts === 1 ? 'bout' : 'bouts'}${low})${parts} · TS ${one(avg.ts)} / 50`;
 }
 
 // The bouts grouped by set, in order: [{ setNumber, bouts, average }].
@@ -94,14 +123,22 @@ export function parseBoutScore(row: Record<string, unknown>): BoutScore | null {
     || typeof row.bout_number !== 'number' || typeof row.scored !== 'boolean') {
     return null;
   }
+  const po = num(row.po_score);
+  const cf = num(row.cf_score);
+  // Rows read before model_kind existed (or by the fallback select) are KIMORE when they have PO + CF.
+  const model = row.model_kind === 'kimore' || row.model_kind === 'mira15'
+    ? row.model_kind
+    : row.scored && po !== null && cf !== null ? 'kimore' : null;
   return {
     sessionExerciseId: row.session_exercise_id,
     setNumber: row.set_number,
     boutNumber: row.bout_number,
     scored: row.scored,
-    po: num(row.po_score),
-    cf: num(row.cf_score),
+    po,
+    cf,
     ts: num(row.total_score),
+    model: row.scored ? model : null,
+    lowConfidence: row.scored === true && row.low_confidence === true,
     reason: typeof row.not_scored_reason === 'string' ? row.not_scored_reason : null,
     detectedExercise: typeof row.detected_exercise === 'string' ? row.detected_exercise : null,
   };
@@ -111,6 +148,17 @@ export function parseBoutScore(row: Record<string, unknown>): BoutScore | null {
 // (for example the table is not deployed yet); the session itself still loads.
 export const BOUT_SCORES_UNAVAILABLE =
   'AI scores unavailable right now. The session and its exercises are shown without them.';
+
+// The bout_scores columns the therapist app reads (column grants to authenticated).
+export const BOUT_SCORE_COLUMNS =
+  'session_exercise_id, set_number, bout_number, scored, po_score, cf_score, total_score, model_kind, low_confidence, not_scored_reason, detected_exercise';
+export const BOUT_SCORE_COLUMNS_BEFORE_MIRA15 =
+  'session_exercise_id, set_number, bout_number, scored, po_score, cf_score, total_score, not_scored_reason, detected_exercise';
+
+// PostgreSQL "undefined column", passed through by PostgREST.
+export function isMissingColumn(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '42703';
+}
 
 // Groups a bout_scores response by session exercise id. A failed request
 // returns null ("unavailable") instead of throwing, because AI scores are an

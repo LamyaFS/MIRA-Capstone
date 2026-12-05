@@ -29,11 +29,11 @@ function fakeService(frameTime: number, answers: { status: number; body: unknown
 }
 
 test('bout results are parsed strictly; TS is recomputed from PO + CF', () => {
-  assert.deepEqual(parseBoutResult(SCORED), { check: MATCH, scored: true, po: 12.3, cf: 27, ts: 39.3, spread: null, lowConfidence: false, modelSha256: SHA });
+  assert.deepEqual(parseBoutResult(SCORED), { check: MATCH, scored: true, model: 'kimore', po: 12.3, cf: 27, ts: 39.3, spread: null, lowConfidence: false, modelSha256: SHA });
   assert.deepEqual(parseBoutResult({ check: MATCH, scored: true, po: null, cf: null, ts: 41.2, spread: 1.3, lowConfidence: true, modelSha256: SHA }),
-    { check: MATCH, scored: true, po: null, cf: null, ts: 41.2, spread: 1.3, lowConfidence: true, modelSha256: SHA }, 'MIRA15: total only');
+    { check: MATCH, scored: true, model: 'mira15', po: null, cf: null, ts: 41.2, spread: 1.3, lowConfidence: true, modelSha256: SHA }, 'MIRA15: total only');
   assert.deepEqual(parseBoutResult({ check: MATCH, scored: true, po: null, cf: null, ts: 41.2, spread: -2, modelSha256: SHA }),
-    { check: MATCH, scored: true, po: null, cf: null, ts: 41.2, spread: null, lowConfidence: false, modelSha256: SHA }, 'a bad spread is dropped');
+    { check: MATCH, scored: true, model: 'mira15', po: null, cf: null, ts: 41.2, spread: null, lowConfidence: false, modelSha256: SHA }, 'a bad spread is dropped');
   assert.deepEqual(parseBoutResult({ ...SCORED, ts: 99 }), parseBoutResult(SCORED), 'a wrong TS from the service is ignored');
   assert.deepEqual(parseBoutResult({ check: OTHER, scored: false, reason: 'different_exercise' }),
     { check: OTHER, scored: false, reason: 'different_exercise' });
@@ -104,8 +104,9 @@ test('flag: off by default, exactly "true"', () => {
 
 test('wiring: background only, never through the session flow, no score for the patient', () => {
   const runner = source('../components/SessionRunner.tsx');
-  // Each result is saved with its own silent call, in a detached task.
-  assert.match(runner, /void \(async \(\) => \{\s*try \{\s*await recordBoutScore\(sessionId, exercise\.sequenceNumber, bout\.setNumber, bout\.boutNumber, result\);/);
+  // Each result is saved with its own call, in a detached task; the outcome reaches the overlay only.
+  assert.match(runner, /setLastBout\(\(shown\) => \(shown && shown\.bout === bout \? \{ \.\.\.shown, save \} : shown\)\);/);
+  assert.match(runner, /void \(async \(\) => \{\s*let save: BoutSaveOutcome;\s*try \{\s*save = await recordBoutScore\(sessionId, exercise\.sequenceNumber, bout\.setNumber, bout\.boutNumber, result\);/);
   assert.doesNotMatch(runner, /send\(\{[^}]*record_bout_score/, 'never through send (busy state / on-screen errors)');
   assert.match(runner, /onBoutResult=\{boutsEnabled \? \(bout, result\) => saveBout\(current, bout, result\) : undefined\}/);
   const screens = source('../components/ExerciseScreens.tsx');
@@ -124,10 +125,12 @@ test('wiring: background only, never through the session flow, no score for the 
   for (const file of ['../components/SessionSummary.tsx', '../components/ExerciseResultScreen.tsx', '../components/MonitorNotice.tsx']) {
     assert.doesNotMatch(source(file), /BoutResult|lastBout|po_score|\bPO\b/, file);
   }
-  // TS is never sent: the database computes it. The detected exercise only for "different exercise".
+  // The body comes from boutScoreBody (MIRA15: TS only; KIMORE: PO + CF, never TS; see boutSave.test.ts
+  // and the shared fixture). The detected exercise only for "different exercise".
   const kiosk = source('../services/kiosk.ts');
   const record = kiosk.slice(kiosk.indexOf('export async function recordBoutScore'));
-  assert.doesNotMatch(record, /\bts\b\s*:/);
-  assert.match(record, /action: 'record_bout_score'/);
-  assert.match(record, /if \(result\.reason === 'different_exercise'\) body\.detected_exercise = result\.check\.detected;/);
+  assert.match(record, /boutScoreBody\(sessionId, sequenceNumber, setNumber, boutNumber, result\)/);
+  const save = source('boutSave.ts');
+  assert.match(save, /action: 'record_bout_score'/);
+  assert.match(save, /if \(result\.reason === 'different_exercise'\) body\.detected_exercise = result\.check\.detected;/);
 });

@@ -30,6 +30,28 @@ MIRA follows the principle of **data minimization**:
 - The MIRA robot may use a camera to analyze exercise movement in a later phase.
 - **Raw camera/video recordings are NOT stored by default.** Video should be processed in real time on the device, keeping only the derived metrics needed for monitoring.
 - Any future feature that stores images or video would require explicit justification, explicit user consent, strict access controls, and a defined retention period.
+- The pose service keeps the last 200 s of **derived** pose frames (joint positions, no images) in memory only, for scoring. The optional camera preview is served on the robot's loopback only (reached through an SSH tunnel during testing).
+
+## Robot: Microphone, Spoken Scores and Local Files
+
+**Microphone (voice commands).**
+- Speech recognition (Vosk) runs **on the robot, offline**. Audio is processed in memory; it is **never written to disk** and never leaves the robot.
+- Only phrases from a fixed command list (`kiosk/src/voice/phrases.json`) trigger anything.
+- While serving, the voice log records **how many words** were heard and the confidence, **never what was said**. The latest recognised phrases are kept in memory and readable only on the robot's loopback (the kiosk). The manual microphone test (`python -m mira_voice test`) prints what it heard to the terminal, by design.
+- Whisper (a second, local recogniser for unclear speech) starts only together with the assistant.
+
+**Assistant: off for the presentation** (`ASSISTANT_ENABLED` not set; `VITE_MIRA_ASSISTANT_ENABLED` empty). When on, it runs locally (Whisper and a local language model on the robot). Its own log has only the length and category of each turn; it writes no reports file and never says it has "noted" anything for the physiotherapist. *Unverified:* whether the Whisper and llama servers' own logs (`logs/whisper.log`, `logs/llama.log`) contain transcripts or prompts; check before enabling the assistant with participants.
+
+**Spoken scores.** After each bout of 5 repetitions MIRA says the AI estimate out loud (for example *"You scored 37 out of 50…"*, or *"About 21 out of 50. That's a rough estimate…"*). **Anyone in the room can hear it.** Test participants should know this before a session. The numbers are not shown on the patient's screen.
+
+**Files on the robot** (not in the database, not in git):
+
+| File | Contents | Note |
+|---|---|---|
+| `mira15_scores.jsonl` (`[mira15] results_file`) | One line per scored bout: time, exercise, score, spread, validity, frame count | No names or ids, but the times can be matched to a session. Delete it after each test day. |
+| `logs/*.log` (kiosk stack) | Service status and errors; word counts for voice | No audio and no images. See the unverified note above for the assistant's servers. |
+
+**In the database**, bout scores (TS, low-confidence flag, model kind and hash) are readable only by the patient's actively linked therapists; patients and robots can't read them.
 
 ## Future Collection of Real Participant Data
 

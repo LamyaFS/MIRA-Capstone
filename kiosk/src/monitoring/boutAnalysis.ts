@@ -31,7 +31,8 @@ export interface ExerciseCheck {
 }
 
 export type BoutResult = { check: ExerciseCheck } & (
-  | { scored: true; po: number | null; cf: number | null; ts: number; spread: number | null; lowConfidence: boolean; modelSha256: string }
+  // model: KIMORE (PO + CF, TS = PO + CF) or MIRA15 (TS only; PO and CF null).
+  | { scored: true; model: 'kimore' | 'mira15'; po: number | null; cf: number | null; ts: number; spread: number | null; lowConfidence: boolean; modelSha256: string }
   | { scored: false; reason: NotScoredReason }
 );
 
@@ -70,10 +71,10 @@ export function parseBoutResult(value: unknown): BoutResult {
     const spread = isNum(r.spread, 0, 50) ? r.spread : null;
     const lowConfidence = r.lowConfidence === true;
     const modelSha256 = r.modelSha256 as string;
-    if (totalOnly) return { check, scored: true, po: null, cf: null, ts: r.ts as number, spread, lowConfidence, modelSha256 };
+    if (totalOnly) return { check, scored: true, model: 'mira15', po: null, cf: null, ts: r.ts as number, spread, lowConfidence, modelSha256 };
     const po = r.po as number;
     const cf = r.cf as number;
-    return { check, scored: true, po, cf, ts: Math.round((po + cf) * 10) / 10, spread, lowConfidence, modelSha256 };
+    return { check, scored: true, model: 'kimore', po, cf, ts: Math.round((po + cf) * 10) / 10, spread, lowConfidence, modelSha256 };
   }
   if (r.scored === false && (NOT_SCORED_REASONS as readonly unknown[]).includes(r.reason)) {
     const reason = r.reason as NotScoredReason;

@@ -5,7 +5,7 @@
 // (insert own note / update own note text), exactly as RLS permits.
 
 import { asArray, asRecord, optString, reqOneOf, reqString } from '@/lib/parse';
-import { groupBoutScores } from '@/lib/boutScores';
+import { BOUT_SCORE_COLUMNS, BOUT_SCORE_COLUMNS_BEFORE_MIRA15, groupBoutScores, isMissingColumn } from '@/lib/boutScores';
 import { supabase } from '@/lib/supabase';
 import type {
   TherapistAssignment,
@@ -162,14 +162,20 @@ export function fetchTherapistSession(sessionId: string): Promise<TherapistSessi
     if (!session || session.exercises.length === 0) return session;
     // AI movement-quality estimates per bout of 5 repetitions (RLS: the patient's linked therapists only).
     // Optional: any failure marks them unavailable instead of failing the screen.
-    const boutScores = await Promise.resolve(
-      supabase
-        .from('bout_scores')
-        .select('session_exercise_id, set_number, bout_number, scored, po_score, cf_score, total_score, not_scored_reason, detected_exercise')
-        .in('session_exercise_id', session.exercises.map((exercise) => exercise.id))
-        .order('set_number', { ascending: true })
-        .order('bout_number', { ascending: true }),
-    ).then(groupBoutScores, () => null);
+    // Before the MIRA15 migration the new columns don't exist (42703): read the old ones.
+    const ids = session.exercises.map((exercise) => exercise.id);
+    const selectBouts = (columns: string) =>
+      Promise.resolve(
+        supabase
+          .from('bout_scores')
+          .select(columns)
+          .in('session_exercise_id', ids)
+          .order('set_number', { ascending: true })
+          .order('bout_number', { ascending: true }),
+      );
+    const boutScores = await selectBouts(BOUT_SCORE_COLUMNS)
+      .then((first) => (isMissingColumn(first.error) ? selectBouts(BOUT_SCORE_COLUMNS_BEFORE_MIRA15) : first))
+      .then(groupBoutScores, () => null);
     return boutScores
       ? { ...session, boutScores }
       : { ...session, boutScoresUnavailable: true };

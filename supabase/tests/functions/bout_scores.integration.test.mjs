@@ -17,6 +17,8 @@ import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { after, test } from "node:test";
 
+import fixture from "../../../shared/fixtures/bout-scores.json" with { type: "json" };
+
 const status = JSON.parse(execFileSync("npx supabase status -o json", { encoding: "utf8", shell: true, stdio: ["ignore", "pipe", "ignore"] }));
 const API = status.API_URL;
 if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(API)) throw new Error(`Refusing to run against ${API}: local stack only`);
@@ -60,7 +62,7 @@ async function record(who, body) {
 }
 
 async function readScores(who) {
-  const res = await fetch(`${API}/rest/v1/bout_scores?select=set_number,bout_number,scored,po_score,cf_score,total_score,not_scored_reason,detected_exercise&order=set_number,bout_number`, {
+  const res = await fetch(`${API}/rest/v1/bout_scores?select=set_number,bout_number,scored,model_kind,po_score,cf_score,total_score,low_confidence,not_scored_reason,detected_exercise&order=set_number,bout_number`, {
     headers: { apikey: ANON, Authorization: `Bearer ${token(who)}` },
   });
   return { status: res.status, rows: await res.json() };
@@ -107,7 +109,7 @@ test("setup: therapist, patient, two robots; an active session on robot 1", asyn
       select t.id, pt.id from public.therapists t, public.patients pt
       where t.profile_id = '${ids.therapist}' and pt.profile_id = '${ids.patient}';
     insert into public.assignments (patient_id, therapist_id, exercise_id, sets, repetitions, frequency)
-      select pt.id, t.id, (select id from public.exercises where code = 'E5'), 2, 10, 'Daily'
+      select pt.id, t.id, (select id from public.exercises where code = 'E5'), 5, 10, 'Daily'
       from public.patients pt, public.therapists t where pt.profile_id = '${ids.patient}' and t.profile_id = '${ids.therapist}';
     insert into public.devices (profile_id, device_code, name, is_active)
       values ('${ids.kiosk1}', 'IT-BS-1-${run}', 'MIRA', true), ('${ids.kiosk2}', 'IT-BS-2-${run}', 'MIRA', true);
@@ -138,6 +140,21 @@ test("the robot records scored and not-scored bouts; TS is computed by the datab
     "1.1:39.3,2.1:different_exercise/E2,2.2:not_visible");
 });
 
+test("every kiosk body in the shared fixture is saved: MIRA15 (TS only, low confidence) and KIMORE", async () => {
+  // Sets 3-5 (2 bouts each); the fixture order is MIRA15, MIRA15 low, KIMORE, not visible, different exercise.
+  const slots = [[3, 1], [3, 2], [4, 1], [4, 2], [5, 1]];
+  assert.equal(fixture.cases.length, slots.length);
+  for (const [i, item] of fixture.cases.entries()) {
+    const [set_number, bout_number] = slots[i];
+    const res = await record(ids.kiosk1, { set_number, bout_number, ...item.body });
+    assert.equal(res.status, 200, `${item.name}: ${JSON.stringify(res.body)}`);
+    assert.equal(res.body.already, false, item.name);
+  }
+  const nulls = await record(ids.kiosk1, { set_number: 5, bout_number: 2, scored: true, po: null, cf: null, model_sha256: SHA });
+  assert.equal(nulls.status, 400, "the 5 Dec body (MIRA15 sent as null PO/CF) is refused");
+  assert.equal(nulls.body.code, "invalid_score");
+});
+
 test("invalid values, TS or chunks from the robot, a bout beyond the dose, and another robot are refused", async () => {
   const high = await record(ids.kiosk1, { set_number: 1, bout_number: 2, scored: true, po: 16, cf: 20, model_sha256: SHA });
   assert.equal(high.status, 400);
@@ -161,8 +178,19 @@ test("invalid values, TS or chunks from the robot, a bout beyond the dose, and a
 test("reading: the therapist sees the bouts; the patient and the robot see none", async () => {
   const therapist = await readScores(ids.therapist);
   assert.equal(therapist.status, 200);
-  assert.deepEqual(therapist.rows.map((r) => [r.set_number, r.bout_number, r.total_score, r.not_scored_reason, r.detected_exercise]),
-    [[1, 1, 39.3, null, null], [2, 1, null, "different_exercise", "E2"], [2, 2, null, "not_visible", null]]);
+  assert.deepEqual(
+    therapist.rows.map((r) => [r.set_number, r.bout_number, r.model_kind, r.po_score, r.cf_score, r.total_score, r.low_confidence,
+      r.not_scored_reason, r.detected_exercise]),
+    [
+      [1, 1, "kimore", 12.3, 27, 39.3, false, null, null], // an older kiosk: PO + CF without "model"
+      [2, 1, null, null, null, null, false, "different_exercise", "E2"],
+      [2, 2, null, null, null, null, false, "not_visible", null],
+      [3, 1, "mira15", null, null, 37.4, false, null, null],
+      [3, 2, "mira15", null, null, 21.3, true, null, null],
+      [4, 1, "kimore", 12.3, 27.4, 39.7, false, null, null],
+      [4, 2, null, null, null, null, false, "not_visible", null],
+      [5, 1, null, null, null, null, false, "different_exercise", "E2"],
+    ]);
   for (const who of ["patient", "kiosk1"]) {
     const res = await readScores(ids[who]);
     assert.deepEqual(res.rows, [], who);
