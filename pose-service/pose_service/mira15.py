@@ -28,9 +28,11 @@ class Mira15Settings:
     camera_config: str = "configs/mira_kinect_v2.yaml"
     device: str = "auto"
     results_file: str = ""
-    # SHA-256 over every runs/*/ex*/best.pt (checkpoint_digest). Required when
-    # enabled; checked BEFORE any checkpoint is loaded (they are pickles).
-    checkpoint_sha256: str = ""
+    # Pinned SHA-256 of every checkpoint, as (path relative to root, hash), from
+    # `sha256sum <root>/runs/*/ex*/best.pt`. Required when enabled; checked
+    # BEFORE any checkpoint is loaded (they are pickles). A missing, extra or
+    # changed checkpoint refuses to start.
+    checkpoint_sha256sums: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -39,23 +41,42 @@ class Lifted:
     valid: np.ndarray
 
 
-def verify_digest(actual: str, pinned: str) -> None:
-    """Refuse checkpoints that are not exactly the pinned set."""
+def checkpoint_files(root: Path, run_dirs: Sequence[str]) -> list[str]:
+    """Every checkpoint, relative to root, in loading order."""
+    return [path.relative_to(root).as_posix() for run in run_dirs for path in sorted((root / run).glob("ex*/best.pt"))]
+
+
+def verify_checkpoints(root: Path, run_dirs: Sequence[str], pinned: Sequence[tuple[str, str]]) -> str:
+    """Refuse anything but exactly the pinned checkpoints; return the combined
+    SHA-256 (all files in order), saved with each bout as model_sha256."""
     if not pinned:
-        raise RuntimeError("[mira15] checkpoint_sha256 is not set (python -m pose_service.mira15 <root> <run_dir>...)")
-    if actual != pinned:
-        raise RuntimeError(f"MIRA15 checkpoints do not match the pinned SHA-256 "
-                           f"(found {actual[:12]}..., expected {pinned[:12]}...)")
+        raise RuntimeError("[mira15] checkpoint_sha256sums is not set")
+    expected = dict(pinned)
+    found = checkpoint_files(root, run_dirs)
+    missing = sorted(set(expected) - set(found))
+    extra = sorted(set(found) - set(expected))
+    if missing or extra:
+        raise RuntimeError(f"MIRA15 checkpoints differ from the pinned list (missing: {missing or 'none'}, "
+                           f"not pinned: {extra or 'none'})")
+    combined = hashlib.sha256()
+    for rel in found:
+        one = hashlib.sha256()
+        with open(root / rel, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                one.update(chunk)
+                combined.update(chunk)
+        if one.hexdigest() != expected[rel]:
+            raise RuntimeError(f"MIRA15 checkpoint {rel} does not match its pinned SHA-256 "
+                               f"(found {one.hexdigest()[:12]}..., expected {expected[rel][:12]}...)")
+    return combined.hexdigest()
 
 
 def checkpoint_digest(root: Path, run_dirs: Sequence[str]) -> str:
-    digest = hashlib.sha256()
-    for run in run_dirs:
-        for path in sorted((root / run).glob("ex*/best.pt")):
-            with open(path, "rb") as f:
-                for chunk in iter(lambda: f.read(1 << 20), b""):
-                    digest.update(chunk)
-    return digest.hexdigest()
+    """The combined SHA-256 of all checkpoints (no pin check)."""
+    combined = hashlib.sha256()
+    for rel in checkpoint_files(root, run_dirs):
+        combined.update((root / rel).read_bytes())
+    return combined.hexdigest()
 
 
 class Mira15Scorer:
@@ -70,9 +91,7 @@ class Mira15Scorer:
             for run in settings.run_dirs:
                 if not list((root / run).glob("ex*/best.pt")):
                     raise RuntimeError(f"no MIRA15 checkpoints in {root / run}")
-            if digest is None:
-                digest = checkpoint_digest(root, settings.run_dirs)
-            verify_digest(digest, settings.checkpoint_sha256)
+            digest = verify_checkpoints(root, settings.run_dirs, settings.checkpoint_sha256sums)
             if str(root) not in sys.path:
                 sys.path.insert(0, str(root))
         if service_factory is None:
@@ -129,29 +148,9 @@ class Mira15Scorer:
             log.warning("could not write the results file: %s", error)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Print the checkpoint digest to pin: python -m pose_service.mira15 <root> <run_dir>..."""
-    args = list(sys.argv[1:] if argv is None else argv)
-    if len(args) < 2:
-        print("usage: python -m pose_service.mira15 <root> <run_dir> [<run_dir>...]", file=sys.stderr)
-        return 2
-    root, runs = Path(args[0]), args[1:]
-    files = sum(len(list((root / run).glob("ex*/best.pt"))) for run in runs)
-    if not files:
-        print(f"no ex*/best.pt under {root} for {', '.join(runs)}", file=sys.stderr)
-        return 1
-    print(f"{files} checkpoints")
-    print(f"checkpoint_sha256 = {checkpoint_digest(root, runs)}")
-    return 0
-
-
 def _plain(value):
     if isinstance(value, (np.floating, np.integer)):
         return value.item()
     if isinstance(value, float) and not math.isfinite(value):
         return None
     return str(value)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

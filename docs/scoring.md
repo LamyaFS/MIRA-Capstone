@@ -65,9 +65,9 @@ Sara's ensemble (branch `mira-voice-scoring`, merged into `feat/presentation-voi
 
 | Item | Value |
 |---|---|
-| Code | The MIRA15 release (`integration/mira_scoring_api.py`, `rehab15/`, `configs/`) under `[mira15] root` on the Jetson (`/home/jetson/mira_dashboard/MIRA15`). **Not in this repo yet:** the adapter `pose_service/mira15.py` imports it from there. |
+| Code | The MIRA15 release (`integration/mira_scoring_api.py`, `rehab15/`, `configs/`) under `[mira15] root` on the Jetson (`/home/jetson/mira_dashboard/MIRA15`), used as Sara provided it. The adapter `pose_service/mira15.py` imports it from there. **Known gap:** this code is not in the repo, so it isn't reviewed, tested or versioned with MIRA. Bringing it into `pose-service` (code only; weights stay outside git) is a later task. |
 | Weights (never in git) | `runs/all_seed145`, `all_seed146`, `all_seed147`, each with `ex*/best.pt` (3 models, averaged by the release) |
-| Pinning | `[mira15] checkpoint_sha256`: SHA-256 over every `ex*/best.pt` in `run_dirs` order. Checked **before** any checkpoint is loaded; a missing or different value refuses to start. `python -m pose_service.mira15 <root> <run_dir>...` prints it. Saved with each bout as `model_sha256`. |
+| Pinning | `[mira15] checkpoint_sha256sums`: the `sha256sum` line of every `ex*/best.pt` (path absolute under `root`, or relative to it). Checked **before** any checkpoint is loaded; a missing list, or a missing, extra or changed checkpoint, refuses to start. The SHA-256 of all checkpoints together (in `run_dirs` order) is saved with each bout as `model_sha256`. |
 | Input | YOLO COCO-17 keypoints lifted to 3D with the Kinect depth (`rehab15.depth`), 15 joints, colour image |
 | Output | **TS 0–50 only** (no PO/CF), clamped and rounded to 0.1; the spread between the 3 models; `valid` |
 | Low confidence | The release's `valid` is false, **or** the bout was `not_visible` for the KIMORE rules (a joint seen in under 80% of frames). Such a bout is still scored by MIRA15, but **without the exercise check**. |
@@ -212,4 +212,4 @@ on the hosted database). The second one is new because the first **is** on hoste
 | `shared/fixtures/bout-scores.json` | One fixture for both sides: each pose-service answer, and the exact body the kiosk must send (`kiosk/src/monitoring/boutSave.test.ts`) and `kiosk-session` must accept (`validate.test.ts`) |
 | `kiosk/src/monitoring/boutSave.test.ts` | MIRA15 sends TS only (never null PO/CF), KIMORE never sends TS, retries only for network/timeout/5xx, the overlay save line |
 | `supabase/tests/database/bout_scores_total_only.test.sql` | 50 checks: both shapes, the constraint, low confidence, the new and the old (wrapper) signature, the backfill, column grants |
-| `pose-service/tests/test_mira15.py` | The adapter with a fake release; the checkpoint pin (missing, changed, helper output) refused before loading; config. Real models with `MIRA15_ROOT`. |
+| `pose-service/tests/test_mira15.py` | The adapter with a fake release; the checkpoint pin (missing list, changed, missing or extra file) refused before loading; config, including pasted `sha256sum` output. Real models with `MIRA15_ROOT`. |

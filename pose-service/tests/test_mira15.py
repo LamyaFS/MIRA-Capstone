@@ -1,6 +1,4 @@
-import contextlib
 import hashlib
-import io
 import itertools
 import json
 import os
@@ -11,7 +9,7 @@ import numpy as np
 
 from pose_service.config import ConfigError, load_config
 from pose_service.kinect_yolo import CameraSettings, Detections, Intrinsics, KinectYoloSource
-from pose_service.mira15 import Lifted, Mira15Scorer, Mira15Settings, checkpoint_digest, main as digest_main
+from pose_service.mira15 import Lifted, Mira15Scorer, Mira15Settings, checkpoint_digest, verify_checkpoints
 from pose_service.scoring import BoutAnalyzer, FrameBuffer, ScoringSettings
 from pose_service.sources import PoseFrame
 from tests.helpers import temp_dir
@@ -218,37 +216,45 @@ def fake_release(tmp: str) -> Path:
     return root
 
 
-class PinnedCheckpoints(unittest.TestCase):
-    def test_digest_covers_every_checkpoint_in_order(self):
-        with temp_dir() as tmp:
-            root = fake_release(tmp)
-            self.assertEqual(checkpoint_digest(root, ["runs/a", "runs/b"]), hashlib.sha256(b"firstsecond").hexdigest())
-            self.assertNotEqual(checkpoint_digest(root, ["runs/b", "runs/a"]), checkpoint_digest(root, ["runs/a", "runs/b"]))
+def sums(root: Path, files=("runs/a/ex1/best.pt", "runs/b/ex1/best.pt")) -> tuple:
+    return tuple((rel, hashlib.sha256((root / rel).read_bytes()).hexdigest()) for rel in files)
 
-    def test_changed_checkpoints_are_refused_before_anything_is_loaded(self):
+
+class PinnedCheckpoints(unittest.TestCase):
+    def settings(self, root: Path, pinned) -> Mira15Settings:
+        return Mira15Settings(enabled=True, root=str(root), run_dirs=("runs/a", "runs/b"), checkpoint_sha256sums=pinned)
+
+    def test_the_combined_digest_covers_every_checkpoint_in_order(self):
         with temp_dir() as tmp:
             root = fake_release(tmp)
-            pinned = checkpoint_digest(root, ["runs/a", "runs/b"])
+            self.assertEqual(verify_checkpoints(root, ["runs/a", "runs/b"], sums(root)), hashlib.sha256(b"firstsecond").hexdigest())
+            self.assertEqual(checkpoint_digest(root, ["runs/a", "runs/b"]), hashlib.sha256(b"firstsecond").hexdigest())
+
+    def test_a_changed_checkpoint_is_refused_before_anything_is_loaded(self):
+        with temp_dir() as tmp:
+            root = fake_release(tmp)
+            pinned = sums(root)
             (root / "runs/b/ex1/best.pt").write_bytes(b"tampered")
-            settings = Mira15Settings(enabled=True, root=str(root), run_dirs=("runs/a", "runs/b"), checkpoint_sha256=pinned)
-            with self.assertRaisesRegex(RuntimeError, "do not match the pinned SHA-256"):
-                Mira15Scorer(settings)
+            with self.assertRaisesRegex(RuntimeError, "runs/b/ex1/best.pt does not match its pinned SHA-256"):
+                Mira15Scorer(self.settings(root, pinned))
+
+    def test_missing_or_extra_checkpoints_are_refused(self):
+        with temp_dir() as tmp:
+            root = fake_release(tmp)
+            with self.assertRaisesRegex(RuntimeError, r"not pinned: \['runs/b/ex1/best.pt'\]"):
+                Mira15Scorer(self.settings(root, sums(root, ("runs/a/ex1/best.pt",))))
+            pinned = sums(root)
+            (root / "runs/b/ex1/best.pt").unlink()
+            (root / "runs/b/ex2").mkdir()
+            (root / "runs/b/ex2/best.pt").write_bytes(b"other")
+            with self.assertRaisesRegex(RuntimeError, r"missing: \['runs/b/ex1/best.pt'\]"):
+                Mira15Scorer(self.settings(root, pinned))
 
     def test_no_pin_is_refused(self):
         with temp_dir() as tmp:
             root = fake_release(tmp)
-            with self.assertRaisesRegex(RuntimeError, "checkpoint_sha256 is not set"):
-                Mira15Scorer(Mira15Settings(enabled=True, root=str(root), run_dirs=("runs/a",)))
-
-    def test_helper_prints_the_value_to_pin(self):
-        with temp_dir() as tmp:
-            root = fake_release(tmp)
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                self.assertEqual(digest_main([str(root), "runs/a", "runs/b"]), 0)
-            self.assertIn(f"checkpoint_sha256 = {hashlib.sha256(b'firstsecond').hexdigest()}", out.getvalue())
-            with contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(digest_main([str(root), "runs/none"]), 1)
+            with self.assertRaisesRegex(RuntimeError, "checkpoint_sha256sums is not set"):
+                Mira15Scorer(self.settings(root, ()))
 
 
 class CameraLifter(unittest.TestCase):
@@ -306,10 +312,17 @@ results_file = /var/lib/mira/scores.jsonl
 """
 
 
+# As pasted from `sha256sum /home/jetson/MIRA15_release/runs/all_seed14*/ex*/best.pt` (absolute
+# paths, "*" binary marker, upper case all accepted) and from a relative listing.
+PIN = ("checkpoint_sha256sums =\n"
+       f"    {'AB' * 32}  /home/jetson/MIRA15_release/runs/all_seed145/ex1/best.pt\n"
+       f"    {'cd' * 32} *runs/all_seed146/ex1/best.pt")
+
+
 class Config(unittest.TestCase):
     def load(self, **kw):
         values = {"source": "kinect_yolo", "sha": "0" * 64, "image": "color", "root": "/home/jetson/MIRA15_release",
-                  "pin": "checkpoint_sha256 = " + "AB" * 32}
+                  "pin": PIN}
         values.update(kw)
         with temp_dir() as tmp:
             path = Path(tmp) / "config.ini"
@@ -323,10 +336,19 @@ class Config(unittest.TestCase):
         self.assertEqual(config.camera.image, "color")
         self.assertEqual(config.mira15.results_file, "/var/lib/mira/scores.jsonl")
         self.assertFalse(config.camera.unmirror)
-        self.assertEqual(config.mira15.checkpoint_sha256, "ab" * 32)
+        self.assertEqual(config.mira15.checkpoint_sha256sums,
+                         (("runs/all_seed145/ex1/best.pt", "ab" * 32), ("runs/all_seed146/ex1/best.pt", "cd" * 32)))
 
-    def test_checkpoint_pin_is_required(self):
-        for pin in ("", "checkpoint_sha256 =", "checkpoint_sha256 = " + "a" * 63, "checkpoint_sha256 = <SHA>"):
+    def test_checkpoint_pin_is_required_and_strict(self):
+        bad = ("", "checkpoint_sha256sums =", "checkpoint_sha256 = " + "a" * 64,
+               f"checkpoint_sha256sums =\n    {'a' * 63}  runs/all_seed145/ex1/best.pt",
+               f"checkpoint_sha256sums =\n    {'a' * 64}  /elsewhere/runs/all_seed145/ex1/best.pt",
+               f"checkpoint_sha256sums =\n    {'a' * 64}  runs/other/ex1/best.pt",
+               f"checkpoint_sha256sums =\n    {'a' * 64}  runs/all_seed145/ex1/last.pt",
+               f"checkpoint_sha256sums =\n    {'a' * 64}  runs/all_seed145/../x/ex1/best.pt",
+               f"checkpoint_sha256sums =\n    {'a' * 64}  runs/all_seed145/ex1/best.pt\n    {'b' * 64}  runs/all_seed145/ex1/best.pt",
+               "checkpoint_sha256sums =\n    <SHA-256 lines>")
+        for pin in bad:
             with self.subTest(pin=pin), self.assertRaisesRegex(ConfigError, "checkpoint_sha256"):
                 self.load(pin=pin)
 
@@ -357,8 +379,9 @@ class RealModels(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         runs = Mira15Settings().run_dirs
+        files = [p.relative_to(ROOT).as_posix() for r in runs for p in sorted((Path(ROOT) / r).glob("ex*/best.pt"))]
         cls.scorer = Mira15Scorer(Mira15Settings(enabled=True, root=ROOT, device="cpu",
-                                                 checkpoint_sha256=checkpoint_digest(Path(ROOT), runs)))
+                                                 checkpoint_sha256sums=sums(Path(ROOT), files)))
 
     def test_lift_matches_the_depth(self):
         xy = np.zeros((17, 2))

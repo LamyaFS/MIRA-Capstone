@@ -104,9 +104,17 @@ def validate_mira15(m: Mira15Settings) -> None:
         raise ConfigError("[mira15] device must be auto, cpu, cuda or cuda:N")
     if m.results_file and not _absolute(m.results_file):
         raise ConfigError("[mira15] results_file must be an absolute path")
-    if not re.fullmatch(r"[0-9a-f]{64}", m.checkpoint_sha256):
-        raise ConfigError("[mira15] checkpoint_sha256 must be 64 lowercase hex characters "
-                          "(python -m pose_service.mira15 <root> <run_dir>... prints it)")
+    if not m.checkpoint_sha256sums:
+        raise ConfigError("[mira15] checkpoint_sha256sums must list every checkpoint "
+                          "(the output of sha256sum <root>/runs/*/ex*/best.pt, each line indented)")
+    runs = {PurePosixPath(r.replace("\\", "/")).as_posix() for r in m.run_dirs}
+    for rel, digest in m.checkpoint_sha256sums:
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ConfigError(f"[mira15] checkpoint_sha256sums: bad SHA-256 for {rel}")
+        path = PurePosixPath(rel)
+        if path.is_absolute() or ".." in path.parts or str(path.parent.parent) not in runs \
+                or not re.fullmatch(r"ex[^/]*", path.parent.name) or path.name != "best.pt":
+            raise ConfigError(f"[mira15] checkpoint_sha256sums: {rel} is not <run_dir>/ex*/best.pt under root")
 
 
 def validate_camera(c: CameraSettings) -> None:
@@ -205,7 +213,7 @@ def _mira15(parser: configparser.ConfigParser) -> Mira15Settings:
     if not parser.has_section("mira15"):
         return d
     sec = parser["mira15"]
-    unknown = set(sec) - {"enabled", "root", "run_dirs", "camera_config", "device", "results_file", "checkpoint_sha256"}
+    unknown = set(sec) - {"enabled", "root", "run_dirs", "camera_config", "device", "results_file", "checkpoint_sha256sums"}
     if unknown:
         raise ConfigError(f"[mira15] unknown keys: {', '.join(sorted(unknown))}")
     runs = sec.get("run_dirs")
@@ -216,8 +224,31 @@ def _mira15(parser: configparser.ConfigParser) -> Mira15Settings:
         camera_config=sec.get("camera_config", d.camera_config).strip(),
         device=sec.get("device", d.device).strip(),
         results_file=sec.get("results_file", d.results_file).strip(),
-        checkpoint_sha256=sec.get("checkpoint_sha256", d.checkpoint_sha256).strip().lower(),
+        checkpoint_sha256sums=_sha256sums(sec.get("checkpoint_sha256sums", ""), sec.get("root", d.root).strip()),
     )
+
+
+def _sha256sums(text: str, root: str) -> tuple[tuple[str, str], ...]:
+    """Lines of `sha256sum` output ("<hash>  <path>", path absolute under root or
+    relative to it) -> ((relative path, hash), ...)."""
+    out = []
+    prefix = root.rstrip("/") + "/"
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            raise ConfigError(f"[mira15] checkpoint_sha256sums: expected '<sha256>  <path>', got {line!r}")
+        digest, path = parts[0].lower(), parts[1].strip().lstrip("*")
+        if path.startswith(prefix):
+            path = path[len(prefix):]
+        elif path.startswith("/"):
+            raise ConfigError(f"[mira15] checkpoint_sha256sums: {path} is not under root {root}")
+        if any(rel == path for rel, _ in out):
+            raise ConfigError(f"[mira15] checkpoint_sha256sums: {path} listed twice")
+        out.append((path, digest))
+    return tuple(out)
 
 
 def load_config(path: str) -> Config:

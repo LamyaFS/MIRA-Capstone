@@ -60,6 +60,6 @@ run_dirs = runs/all_seed145, runs/all_seed146, runs/all_seed147
 camera_config = configs/mira_kinect_v2.yaml
 device = auto
 results_file = <DASH>/../results/mira15_scores.jsonl
-# SHA-256 over all ex*/best.pt of run_dirs; checked before any checkpoint is loaded.
-#   cd ~/mira-kit/pose-service && python -m pose_service.mira15 <DASH> runs/all_seed145 runs/all_seed146 runs/all_seed147
-checkpoint_sha256 = <SHA-256 FROM pose_service.mira15>
+# Step 2c: the output of  sha256sum <DASH>/runs/all_seed14*/ex*/best.pt , each line indented by 4 spaces.
+checkpoint_sha256sums =
+    <SHA-256 lines from step 2c>
