@@ -1,5 +1,7 @@
 // Kiosk-sized confirmation dialog (large touch targets).
 
+import { useVoiceCommands } from '../voice/registry';
+
 interface Props {
   title: string;
   message: string;
@@ -11,6 +13,13 @@ interface Props {
 }
 
 export function ConfirmDialog({ title, message, confirmLabel, cancelLabel, onConfirm, onCancel, destructive }: Props) {
+  useVoiceCommands(
+    [
+      { id: 'yes', run: onConfirm },
+      { id: 'no', run: onCancel },
+    ],
+    { exclusive: true },
+  );
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
       <div className="card dialog">

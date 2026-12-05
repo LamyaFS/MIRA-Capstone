@@ -63,7 +63,7 @@ export type ProgressSource = 'manual-development' | 'camera' | 'camera-corrected
 export const CURRENT_PROGRESS_SOURCE: ProgressSource = 'manual-development';
 
 export const PROGRESS_SOURCE_LABELS: Record<ProgressSource, string> = {
-  'manual-development': 'Manually recorded — development mode',
+  'manual-development': 'Counted by voice or touch',
   camera: 'Counted by camera',
   'camera-corrected': 'Counted by camera, corrected by hand',
 };

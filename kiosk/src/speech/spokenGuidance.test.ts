@@ -248,6 +248,9 @@ test('voice selection: on-device English only, never network voices', () => {
   assert.equal(pickLocalEnglishVoice([NETWORK_US, gb]), gb, 'any local English when no local en-US');
   const usDefault = { lang: 'en-US', localService: true, default: true };
   assert.equal(pickLocalEnglishVoice([gb, LOCAL_US, usDefault]), usDefault, 'prefers the default local en-US voice');
+  const speechd = { lang: 'en-US', localService: false, voiceURI: 'urn:moz-tts:speechd:English%20(America)?en-US' };
+  assert.equal(pickLocalEnglishVoice([NETWORK_US, speechd]), speechd, 'Firefox speech-dispatcher voice counts as on-device');
+  assert.equal(pickLocalEnglishVoice([{ ...NETWORK_US, voiceURI: 'Google US English' }]), null, 'other network voices still rejected');
   assert.equal(pickLocalEnglishVoice([gb, LOCAL_US]), LOCAL_US, 'then any local en-US');
 });
 

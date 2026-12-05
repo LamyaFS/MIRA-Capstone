@@ -56,6 +56,9 @@ class CameraSettings:
     depth_max_m: float = 4.5
     packet_pipeline: str = "auto"  # auto | cuda | opengl | cpu
     swap_left_right: bool = False  # set when the mirror check reports "labels_swapped"
+    image: str = "registered"
+    unmirror: bool = False
+    preview_port: int = 0
 
 
 @dataclass(frozen=True)
@@ -137,9 +140,13 @@ class KinectYoloSource:
 
     def __init__(self, settings: CameraSettings, camera_factory: Callable[[], Camera] | None = None,
                  detector_factory: Callable[[], Detector] | None = None,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic,
+                 lifter: Callable[[np.ndarray, np.ndarray, np.ndarray, Intrinsics], object] | None = None,
+                 preview=None):
         self.settings = settings
-        self._camera_factory = camera_factory or (lambda: Freenect2Camera(settings.packet_pipeline))
+        self._preview = preview
+        self._lifter = lifter
+        self._camera_factory = camera_factory or (lambda: Freenect2Camera(settings.packet_pipeline, settings.image, settings.unmirror))
         self._detector_factory = detector_factory or (lambda: UltralyticsDetector(settings))
         self._clock = clock
         self.stats: dict[str, float | None] = {"fps": None, "inferMs": None}
@@ -162,6 +169,9 @@ class KinectYoloSource:
                     log.info("camera: %.1f frames/s, YOLO %.0f ms/frame", self.stats["fps"], self.stats["inferMs"])
                     count, infer_total, since = 0, 0.0, now
                 persons = int(found.boxes.shape[0])
+                if self._preview is not None and self._preview.wanted():
+                    self._preview.update(image, found.boxes, found.xy, found.conf,
+                                         f"persons: {persons}   fps: {self.stats['fps']}   YOLO: {self.stats['inferMs']} ms")
                 if persons == 0:
                     previous_center = None
                     yield PoseFrame(t=now, persons=0)
@@ -169,7 +179,10 @@ class KinectYoloSource:
                 pick = pick_person(found.boxes, previous_center)
                 previous_center = (found.boxes[pick, :2] + found.boxes[pick, 2:]) / 2
                 joints = person_joints(found.xy[pick], found.conf[pick], depth_mm, camera.intrinsics, self.settings)
-                yield PoseFrame(t=now, persons=persons, joints=joints)
+                extra = None
+                if self._lifter is not None:
+                    extra = self._lifter(found.xy[pick], found.conf[pick], depth_mm, camera.intrinsics)
+                yield PoseFrame(t=now, persons=persons, joints=joints, mira15=extra)
         finally:
             camera.close()
 
@@ -216,16 +229,27 @@ class UltralyticsDetector:
         return Detections(result.boxes.xyxy.cpu().numpy(), xy, conf)
 
 
+def color_is_rgb(frame) -> bool:
+    fmt = getattr(frame, "format", None)
+    name = getattr(fmt, "name", str(fmt))
+    try:
+        return str(name).endswith("RGBX") or int(fmt) == 5
+    except (TypeError, ValueError):
+        return False
+
+
 class Freenect2Camera:
     """Kinect v2 through libfreenect2: colour registered onto the 512x424 depth image."""
 
     PIPELINES = {"auto": ("CudaPacketPipeline", "OpenGLPacketPipeline", "CpuPacketPipeline"),
                  "cuda": ("CudaPacketPipeline",), "opengl": ("OpenGLPacketPipeline",), "cpu": ("CpuPacketPipeline",)}
 
-    def __init__(self, packet_pipeline: str = "auto"):
+    def __init__(self, packet_pipeline: str = "auto", image: str = "registered", unmirror: bool = False):
         import pylibfreenect2 as F  # noqa: PLC0415 - Jetson only
 
         self._F = F
+        self._color = image == "color"
+        self._unmirror = unmirror and self._color
         self._fn = F.Freenect2()
         if self._fn.enumerateDevices() == 0:
             raise RuntimeError("libfreenect2 found no Kinect v2 (USB 3.0, power, or another program using it?)")
@@ -248,15 +272,30 @@ class Freenect2Camera:
         self._device.setIrAndDepthFrameListener(self._listener)
         self._device.start()
         ir = self._device.getIrCameraParams()
-        self.intrinsics = Intrinsics(ir.fx, ir.fy, ir.cx, ir.cy)
-        self._registration = F.Registration(ir, self._device.getColorCameraParams())
+        color = self._device.getColorCameraParams()
+        cx = 1920 - 1 - color.cx if self._unmirror else color.cx
+        self.intrinsics = (Intrinsics(color.fx, color.fy, cx, color.cy) if self._color
+                           else Intrinsics(ir.fx, ir.fy, ir.cx, ir.cy))
+        self._registration = F.Registration(ir, color)
         self._undistorted = F.Frame(512, 424, 4)
         self._registered = F.Frame(512, 424, 4)
+        self._bigdepth = F.Frame(1920, 1082, 4)
         log.info("Kinect v2 opened via libfreenect2 (%s)", used)  # serial deliberately not logged
 
     def read(self) -> tuple[np.ndarray, np.ndarray]:
         frames = self._listener.waitForNewFrame()
         try:
+            if self._color:
+                color = frames["color"]
+                self._registration.apply(color, frames["depth"], self._undistorted, self._registered,
+                                         bigdepth=self._bigdepth)
+                image = color.asarray()[:, :, :3]
+                if color_is_rgb(color):
+                    image = image[:, :, ::-1]
+                depth_mm = self._bigdepth.asarray(np.float32)[1:-1]
+                if self._unmirror:
+                    image, depth_mm = image[:, ::-1], depth_mm[:, ::-1]
+                return np.ascontiguousarray(image), np.ascontiguousarray(depth_mm)
             self._registration.apply(frames["color"], frames["depth"], self._undistorted, self._registered)
             image = np.ascontiguousarray(self._registered.asarray(np.uint8)[:, :, :3])  # BGRX -> BGR
             depth_mm = self._undistorted.asarray(np.float32).copy()

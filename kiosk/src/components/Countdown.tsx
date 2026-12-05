@@ -8,6 +8,7 @@ import { exerciseTitle } from '../lib/format';
 import type { KioskSessionExercise } from '../types';
 import { DoseTiles } from './DoseTiles';
 import { ExerciseImage } from './ExerciseImage';
+import { useVoiceCommands } from '../voice/registry';
 import { Icon, type IconName } from './Icon';
 
 const STEPS = ['3', '2', '1', 'Begin'];
@@ -30,6 +31,7 @@ interface Props {
 export function Countdown({ exercise, index, total, onDone, onCancel }: Props) {
   const [step, setStep] = useState(0);
   const last = step === STEPS.length - 1;
+  useVoiceCommands([{ id: 'cancel-countdown', run: onCancel, enabled: !last }]);
 
   useEffect(() => {
     const timer = setTimeout(() => {

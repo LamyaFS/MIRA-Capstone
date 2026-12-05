@@ -140,8 +140,8 @@ test('wiring: no polling when off; corrections are never spoken; the source is n
   assert.match(screens, /const said = repetitionCues\(next, spokenRef\.current\);/);
   // In handleEvent, before the set_complete branch, the only speech is a HELD
   // wrong-exercise warning released by a + tap: corrections themselves are silent.
-  const handler = screens.slice(screens.indexOf('const handleEvent'), screens.indexOf('const countSource'));
-  const beforeSetComplete = handler.slice(0, handler.indexOf("if (event.type !== 'set_complete') return;"));
+  const handler = screens.slice(screens.indexOf('const applyEvent'), screens.indexOf('const handleEvent'));
+  const beforeSetComplete = handler.slice(0, handler.indexOf("if (event.type !== 'set_complete') return true;"));
   assert.ok(beforeSetComplete.length > 0);
   assert.equal(beforeSetComplete.match(/speak/g)?.length, 1);
   assert.match(beforeSetComplete, /const held = event\.type === 'repetition' \? releaseWarning\(\) : \[\];\s*if \(held\.length > 0\) cues\.speak\(held\);/);

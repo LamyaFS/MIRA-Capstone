@@ -20,6 +20,7 @@ import { instructionSteps } from '../lib/videoMedia';
 import { SET_COMPLETE_TEXT } from '../monitoring/cameraReps';
 import { analyzeBout, checkExercise, type BoutResult, type ExerciseCheck } from '../monitoring/boutAnalysis';
 import {
+  BOUT_REPETITIONS,
   boutWarningText,
   holdExpired,
   observeRepetitions,
@@ -37,6 +38,8 @@ import { useCameraReps } from '../monitoring/useCameraReps';
 import type { KioskSessionExercise } from '../types';
 import { browserSpeechEngine, buildSpokenSegments, SpokenGuidanceController } from '../speech/spokenGuidance';
 import { useSpokenGuidance } from '../speech/useSpokenGuidance';
+import { useAssistantContext, useVoiceCommands } from '../voice/registry';
+import { scoreSpeech } from '../execution/scoreSpeech';
 import { DoseTiles } from './DoseTiles';
 import { ExerciseImage } from './ExerciseImage';
 import { ExerciseVideo } from './ExerciseVideo';
@@ -44,7 +47,8 @@ import { Icon } from './Icon';
 import { MonitorDebugOverlay } from './MonitorDebugOverlay';
 import { MonitorDevPanel } from './MonitorDevPanel';
 import { MonitorNotice } from './MonitorNotice';
-import { MovementQualityCard, SourceTag, Tally } from './ProgressParts';
+import type { ScoredBout } from '../execution/aiScores';
+import { AiScoreCard, MovementQualityCard, SourceTag, Tally } from './ProgressParts';
 import { SpokenGuidance } from './SpokenGuidance';
 
 interface Position {
@@ -101,6 +105,14 @@ export function PrepareScreen({ exercise, index, total, busy, error, onBegin, on
     speech.stop();
     action();
   };
+  useVoiceCommands([
+    { id: 'ready', run: withSilence(onBegin), enabled: !busy },
+    { id: 'back-to-plan', run: withSilence(onBackToPlan), enabled: !busy },
+    { id: 'skip-exercise', run: withSilence(onSkip), enabled: !busy, confirm: 'skip this exercise' },
+    { id: 'play-audio', run: speech.listen, enabled: speech.supported && speech.hasContent && !speech.speaking },
+    { id: 'stop-audio', run: speech.stop, enabled: speech.speaking },
+  ]);
+  useAssistantContext({ screen: 'exercise instructions', exercise: exerciseTitle(exercise) });
   return (
     <main className="screen prep">
       <header className="prep-head">
@@ -249,6 +261,7 @@ interface ExecuteProps extends Position, SecondaryActions {
   // Bouts (VITE_MIRA_BOUTS_ENABLED; monitoring/bouts.ts): called with each
   // analysed bout of 5 repetitions; the runner saves it for the therapist.
   onBoutResult?: (bout: Bout, result: BoutResult) => void;
+  scores?: readonly ScoredBout[];
   lastBout?: { bout: Bout; result: BoutResult } | null; // debug overlay only (testing)
   // `source` is shown on the results screen only; it is never sent to the server.
   onComplete: (values: { setsCompleted: number; repetitionsCompleted: number }, source: ProgressSource) => void;
@@ -264,6 +277,7 @@ export function ExecuteScreen({
   onSkip,
   onEnd,
   onBoutResult,
+  scores = [],
   lastBout = null,
 }: ExecuteProps) {
   const [progress, dispatch] = useReducer(
@@ -291,6 +305,7 @@ export function ExecuteScreen({
   // ONE speech controller for every live cue: rest, "Next set", the spoken
   // count and the set-complete prompt (two controllers would cut each other off).
   const [cues] = useState(() => new SpokenGuidanceController(browserSpeechEngine(), () => undefined));
+  const [scoreVoice] = useState(() => browserSpeechEngine());
   useEffect(() => () => cues.stop(), [cues]); // leaving the screen silences the cues
 
   // Camera repetition counting (off unless VITE_MIRA_REP_COUNTING_ENABLED=true).
@@ -355,6 +370,8 @@ export function ExecuteScreen({
       .then(async () => {
         const result = await analyzeBout(boutConfig.feedUrl, exercise, bout.startMs, bout.endMs);
         report(bout, result);
+        const line = scoreSpeech(result);
+        if (line && mountedRef.current && scoreVoice) scoreVoice.speak(line, { onEnd: () => undefined, onError: () => undefined });
         if (result.check.result === 'different_exercise') holdWarning(bout.startMs);
       })
       .catch(() => undefined); // never affects the session
@@ -392,18 +409,20 @@ export function ExecuteScreen({
     cues.speak([SET_COMPLETE_TEXT]);
   }, [camera.enabled, done, reached, progress.currentSet, cues]);
 
-  const handleEvent = (event: ProgressEvent) => {
-    const next = progressReducer(progress, event);
-    if (next === progress) return; // not accepted: nothing happens
+  const applyEvent = (event: ProgressEvent): boolean => {
+    const current = progressRef.current;
+    const next = progressReducer(current, event);
+    if (next === current) return false; // not accepted: nothing happens
+    progressRef.current = next;
     if (camera.enabled && (event.type === 'repetition' || event.type === 'repetition_undo')) setCorrected(true);
     dispatch(event);
     if (event.type === 'repetition' || event.type === 'repetition_undo') {
       trackBouts(next);
       const held = event.type === 'repetition' ? releaseWarning() : [];
       if (held.length > 0) cues.speak(held);
-      return;
+      return true;
     }
-    if (event.type !== 'set_complete') return;
+    if (event.type !== 'set_complete') return true;
     const now = Date.now();
     trackerRef.current = startBouts(next.currentSet, now); // leftovers dropped; restarted at the end of the rest
     stallRef.current.lastCheckMs = null;
@@ -415,7 +434,42 @@ export function ExecuteScreen({
     }
     const said = [...releaseWarning(), ...setCompleteCues(after)];
     if (said.length > 0) cues.speak(said);
+    return true;
   };
+  const handleEvent = (event: ProgressEvent) => {
+    applyEvent(event);
+  };
+  const addFive = () => {
+    let added = 0;
+    while (added < BOUT_REPETITIONS && applyEvent({ type: 'repetition' })) added += 1;
+    const after = progressRef.current;
+    if (added > 0 && setTargetReached(after) && !allSetsDone(after)) applyEvent({ type: 'set_complete' });
+  };
+  const live = !busy && !done && !resting;
+  useVoiceCommands([
+    { id: 'skip-rest', run: () => endRest(), enabled: !busy && resting },
+    { id: 'done-five', run: addFive, enabled: live && !reached },
+    { id: 'add-one', run: () => handleEvent({ type: 'repetition' }), enabled: live && !reached },
+    { id: 'remove-one', run: () => handleEvent({ type: 'repetition_undo' }), enabled: live && progress.repetitionsInSet > 0 },
+    { id: 'complete-set', run: () => handleEvent({ type: 'set_complete' }), enabled: live && reached },
+    { id: 'complete-exercise', run: () => onComplete(completionValues(progress), countSource), enabled: !busy && done },
+    { id: 'skip-exercise', run: onSkip, enabled: !busy, confirm: 'skip this exercise' },
+    { id: 'end-session', run: onEnd, enabled: !busy, confirm: 'end the session' },
+  ]);
+  const lastScored = [...scores].reverse().find((item) => item.result.scored)?.result;
+  useAssistantContext({
+    screen: resting ? 'rest between sets' : done ? 'exercise finished' : 'exercise in progress',
+    exercise: exerciseTitle(exercise),
+    set: displaySet,
+    sets: progress.prescribedSets,
+    reps: progress.repetitionsInSet,
+    target: progress.prescribedRepetitions,
+    lastScore: lastScored?.scored ? lastScored.ts : null,
+    onResume: () => {
+      const now = Date.now();
+      trackerRef.current = { ...trackerRef.current, startMs: now, lastProgressMs: now };
+    },
+  });
   const countSource: ProgressSource = usedCamera ? (corrected ? 'camera-corrected' : 'camera') : 'manual-development';
   const liveSource: ProgressSource = camera.source === 'camera' ? (corrected ? 'camera-corrected' : 'camera') : countSource;
 
@@ -566,7 +620,7 @@ export function ExecuteScreen({
             />
           )}
         </section>
-        <MovementQualityCard variant="live" />
+        {boutsOn ? <AiScoreCard items={scores} variant="live" /> : <MovementQualityCard variant="live" />}
       </div>
       <footer className="action-bar">
         {error ? (

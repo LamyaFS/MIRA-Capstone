@@ -1,6 +1,7 @@
 // Idle screen of a ready kiosk. "Get Started" opens code entry; nothing is
 // sent to the server from here.
 
+import { useAssistantContext, useVoiceCommands } from '../voice/registry';
 import { Icon, type IconName } from './Icon';
 
 const FEATURES: { icon: IconName; title: string; text: string }[] = [
@@ -10,6 +11,8 @@ const FEATURES: { icon: IconName; title: string; text: string }[] = [
 ];
 
 export function WelcomeView({ onStart }: { onStart: () => void }) {
+  useVoiceCommands([{ id: 'start', run: onStart }]);
+  useAssistantContext({ screen: 'welcome screen' });
   return (
     <main className="screen welcome">
       <div className="welcome-hero">

@@ -31,7 +31,7 @@ export interface ExerciseCheck {
 }
 
 export type BoutResult = { check: ExerciseCheck } & (
-  | { scored: true; po: number; cf: number; ts: number; modelSha256: string }
+  | { scored: true; po: number | null; cf: number | null; ts: number; spread: number | null; lowConfidence: boolean; modelSha256: string }
   | { scored: false; reason: NotScoredReason }
 );
 
@@ -61,13 +61,19 @@ export function parseBoutResult(value: unknown): BoutResult {
   const r = value as Record<string, unknown>;
   const check = parseCheck(r.check);
   if (r.scored === true) {
-    const ok = isNum(r.po, 0, 15) && isNum(r.cf, 0, 35)
+    const parts = isNum(r.po, 0, 15) && isNum(r.cf, 0, 35);
+    const totalOnly = r.po === null && r.cf === null && isNum(r.ts, 0, 50);
+    const ok = (parts || totalOnly)
       && typeof r.modelSha256 === 'string' && /^[0-9a-f]{64}$/.test(r.modelSha256)
       && check.result !== 'different_exercise';
     if (!ok) return UNAVAILABLE;
+    const spread = isNum(r.spread, 0, 50) ? r.spread : null;
+    const lowConfidence = r.lowConfidence === true;
+    const modelSha256 = r.modelSha256 as string;
+    if (totalOnly) return { check, scored: true, po: null, cf: null, ts: r.ts as number, spread, lowConfidence, modelSha256 };
     const po = r.po as number;
     const cf = r.cf as number;
-    return { check, scored: true, po, cf, ts: Math.round((po + cf) * 10) / 10, modelSha256: r.modelSha256 as string };
+    return { check, scored: true, po, cf, ts: Math.round((po + cf) * 10) / 10, spread, lowConfidence, modelSha256 };
   }
   if (r.scored === false && (NOT_SCORED_REASONS as readonly unknown[]).includes(r.reason)) {
     const reason = r.reason as NotScoredReason;

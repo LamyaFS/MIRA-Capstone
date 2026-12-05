@@ -16,6 +16,7 @@ import { LoginView } from './components/LoginView';
 import { RobotHome } from './components/RobotHome';
 import { SessionRunner } from './components/SessionRunner';
 import { StatusView } from './components/StatusView';
+import { useFitToScreen } from './lib/fitToScreen';
 import { configError, supabase } from './lib/supabase';
 import { fetchMyActiveSession, fetchMyKioskName, fetchMyRole, signOut, unlinkRobot } from './services/kiosk';
 import type { KioskView } from './types';
@@ -54,6 +55,8 @@ export default function App() {
   const [adminRequest, setAdminRequest] = useState<'wifi' | null>(null);
   const clearAdminRequest = useCallback(() => setAdminRequest(null), []);
   const requestId = useRef(0);
+  const appRef = useRef<HTMLDivElement>(null);
+  useFitToScreen(appRef);
 
   // Single auth listener.
   useEffect(() => {
@@ -173,7 +176,7 @@ export default function App() {
   const adminMenuItems = adminItems(view.kind, signedIn, adminAllowed, robotLinked);
 
   return (
-    <div className="app">
+    <div className="app" ref={appRef}>
       <Backdrop />
       <KioskHeader status={headerStatus(view)}>
         {adminMenuItems.length > 0 ? (

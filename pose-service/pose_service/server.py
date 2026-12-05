@@ -13,12 +13,15 @@ Request checks (same approach as the network agent):
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .config import Config
+
+log = logging.getLogger("mira.pose.server")
 
 
 # /v1/bout/E5/123.40/158.90: exercise, bout start and end in service seconds.
@@ -123,7 +126,9 @@ class FeedHandler(BaseHTTPRequestHandler):
             return self._reply(429, {"code": "busy"})  # one analysis at a time
         try:
             run = analyzer.bout if kind == "bout" else analyzer.check
-            return self._reply(200, run(code, t_from, t_to))
+            result = run(code, t_from, t_to)
+            log.info("%s %s %.1f-%.1f s: %s", kind, code, t_from, t_to, json.dumps(result))
+            return self._reply(200, result)
         finally:
             analyzer.lock.release()
 

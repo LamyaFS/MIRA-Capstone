@@ -29,13 +29,18 @@ function fakeService(frameTime: number, answers: { status: number; body: unknown
 }
 
 test('bout results are parsed strictly; TS is recomputed from PO + CF', () => {
-  assert.deepEqual(parseBoutResult(SCORED), { check: MATCH, scored: true, po: 12.3, cf: 27, ts: 39.3, modelSha256: SHA });
+  assert.deepEqual(parseBoutResult(SCORED), { check: MATCH, scored: true, po: 12.3, cf: 27, ts: 39.3, spread: null, lowConfidence: false, modelSha256: SHA });
+  assert.deepEqual(parseBoutResult({ check: MATCH, scored: true, po: null, cf: null, ts: 41.2, spread: 1.3, lowConfidence: true, modelSha256: SHA }),
+    { check: MATCH, scored: true, po: null, cf: null, ts: 41.2, spread: 1.3, lowConfidence: true, modelSha256: SHA }, 'MIRA15: total only');
+  assert.deepEqual(parseBoutResult({ check: MATCH, scored: true, po: null, cf: null, ts: 41.2, spread: -2, modelSha256: SHA }),
+    { check: MATCH, scored: true, po: null, cf: null, ts: 41.2, spread: null, lowConfidence: false, modelSha256: SHA }, 'a bad spread is dropped');
   assert.deepEqual(parseBoutResult({ ...SCORED, ts: 99 }), parseBoutResult(SCORED), 'a wrong TS from the service is ignored');
   assert.deepEqual(parseBoutResult({ check: OTHER, scored: false, reason: 'different_exercise' }),
     { check: OTHER, scored: false, reason: 'different_exercise' });
   assert.deepEqual(parseBoutResult({ check: null, scored: false, reason: 'two_people' }),
     { ...UNAVAILABLE, reason: 'two_people' });
   for (const bad of [null, {}, { ...SCORED, po: 16 }, { ...SCORED, cf: -1 }, { ...SCORED, modelSha256: 'x' },
+    { ...SCORED, po: null, cf: null, ts: 51 }, { ...SCORED, po: null, cf: null, ts: null }, { ...SCORED, po: null },
     { ...SCORED, check: OTHER }, // scored, yet another exercise
     { check: MATCH, scored: false, reason: 'different_exercise' }, // reason without a matching check
     { check: OTHER, scored: false, reason: 'too_short' },
@@ -105,15 +110,17 @@ test('wiring: background only, never through the session flow, no score for the 
   assert.match(runner, /onBoutResult=\{boutsEnabled \? \(bout, result\) => saveBout\(current, bout, result\) : undefined\}/);
   const screens = source('../components/ExerciseScreens.tsx');
   // Bouts come only from accepted count changes; one analysis at a time, never awaited.
-  assert.match(screens, /const next = progressReducer\(progress, event\);\s*if \(next === progress\) return;/);
+  assert.match(screens, /const current = progressRef\.current;\s*const next = progressReducer\(current, event\);\s*if \(next === current\) return false;/);
   assert.match(screens, /const boutsOn = onBoutResult !== undefined;/);
   assert.match(screens, /queueRef\.current = queueRef\.current\s*\.then\(async \(\) => \{\s*const result = await analyzeBout\(/);
   assert.match(screens, /if \(result\.check\.result === 'different_exercise'\) holdWarning\(bout\.startMs\);/);
   // A set (and its bout 1) starts when the rest ENDS; Complete Set drops leftovers.
   assert.match(screens, /const endRest = useCallback\(\(\) => \{\s*setRest\(null\);\s*trackerRef\.current = startBouts\(progressRef\.current\.currentSet, Date\.now\(\)\);/);
   assert.match(screens, /trackerRef\.current = startBouts\(next\.currentSet, now\);/);
-  // The score is rendered only in the testing overlay (behind VITE_MIRA_MONITOR_DEBUG).
+  // Raw bout results reach the screen only through the overlay and the AI score card (TS out of 50; PO/CF empty).
   assert.equal(screens.match(/lastBout/g)?.length, 4, 'prop type, default, overlay condition, overlay prop');
+  assert.match(screens, /boutsOn \? <AiScoreCard items=\{scores\} variant="live" \/> : <MovementQualityCard variant="live" \/>/);
+  assert.match(source('../components/ExerciseResultScreen.tsx'), /scores \? <AiScoreCard items=\{scores\} variant="result" \/> : <MovementQualityCard variant="result" \/>/);
   for (const file of ['../components/SessionSummary.tsx', '../components/ExerciseResultScreen.tsx', '../components/MonitorNotice.tsx']) {
     assert.doesNotMatch(source(file), /BoutResult|lastBout|po_score|\bPO\b/, file);
   }

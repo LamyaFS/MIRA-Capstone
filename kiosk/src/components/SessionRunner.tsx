@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { adminAllowedDuring } from '../admin/visibility';
+import type { ScoredBout } from '../execution/aiScores';
+import { useAssistantContext, useVoiceCommands } from '../voice/registry';
 
 import { CURRENT_PROGRESS_SOURCE, type ProgressSource } from '../execution/exerciseProgress';
 import { confirmedResult, type RecordedResult } from '../execution/exerciseResults';
@@ -78,9 +80,11 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
   const [boutConfig] = useState(() => monitorConfig());
   const boutsEnabled = boutConfig.bouts;
   const [lastBout, setLastBout] = useState<{ bout: Bout; result: BoutResult } | null>(null); // debug overlay only
+  const [boutScores, setBoutScores] = useState<Record<number, ScoredBout[]>>({});
   const saveBout = (exercise: KioskSessionExercise, bout: Bout, result: BoutResult) => {
     const sessionId = session.sessionId;
     setLastBout({ bout, result });
+    setBoutScores((known) => ({ ...known, [exercise.sequenceNumber]: [...(known[exercise.sequenceNumber] ?? []), { bout, result }] }));
     void (async () => {
       try {
         await recordBoutScore(sessionId, exercise.sequenceNumber, bout.setNumber, bout.boutNumber, result);
@@ -204,6 +208,18 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
     onEnd: () => setConfirm({ kind: 'end' }),
   };
 
+  const showsPlan =
+    !gone &&
+    phase.kind !== 'complete' &&
+    phase.kind !== 'result' &&
+    !((phase.kind === 'countdown' || phase.kind === 'exercise' || phase.kind === 'prepare') && current);
+  useVoiceCommands([
+    { id: 'continue-session', run: () => setPhase({ kind: 'prepare' }), enabled: showsPlan && !!current && !busy },
+    { id: 'finish-session', run: () => void advance(exercises), enabled: showsPlan && !current && !busy },
+    { id: 'end-session', run: secondary.onEnd, enabled: showsPlan && !busy, confirm: 'end the session' },
+  ]);
+  useAssistantContext(showsPlan ? { screen: 'session plan' } : null);
+
   let screen;
   if (gone) {
     screen = (
@@ -236,6 +252,7 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
         total={total}
         result={phase.result}
         isLast={nextStep(exercises) === 'complete-session'}
+        scores={boutsEnabled ? (boutScores[phase.exercise.sequenceNumber] ?? []) : undefined}
         busy={busy}
         error={error}
         onContinue={() => void advance(exercises, 'stay')}
@@ -255,6 +272,7 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
         error={error}
         onComplete={(values, source) => void complete(values, source)}
         onBoutResult={boutsEnabled ? (bout, result) => saveBout(current, bout, result) : undefined}
+        scores={boutScores[current.sequenceNumber] ?? []}
         lastBout={lastBout}
         {...secondary}
       />

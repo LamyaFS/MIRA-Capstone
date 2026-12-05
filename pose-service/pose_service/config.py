@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .kinect_yolo import CameraSettings
+from .mira15 import Mira15Settings
 from .reps import DEFAULT_RULES, EXERCISES, MODES_TWO_SIDED, RepRule
 from .scoring import DEFAULT_SHA256, ScoringSettings
 
@@ -36,6 +37,7 @@ class Config:
     camera: CameraSettings = field(default_factory=CameraSettings)  # [camera], kinect_yolo only
     reps: dict[str, RepRule] = field(default_factory=lambda: dict(DEFAULT_RULES))  # [reps.E1] ... [reps.E5]
     scoring: ScoringSettings = field(default_factory=ScoringSettings)  # [scoring]
+    mira15: Mira15Settings = field(default_factory=Mira15Settings)
 
     def validate(self) -> "Config":
         # Loopback only: refuse to start on any other address.
@@ -77,7 +79,31 @@ class Config:
             for code, digest in self.scoring.sha256.items():
                 if not re.fullmatch(r"[0-9a-f]{64}", digest):
                     raise ConfigError(f"[scoring] sha256_{code.lower()} must be 64 lowercase hex characters")
+        if self.mira15.enabled:
+            validate_mira15(self.mira15)
+            if self.scoring.enabled:
+                raise ConfigError("[mira15] and [scoring] cannot both be enabled")
+            if self.source == "kinect_yolo" and self.camera.image != "color":
+                raise ConfigError("[mira15] needs [camera] image = color")
         return self
+
+
+def _absolute(path: str) -> bool:
+    return PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute()
+
+
+def validate_mira15(m: Mira15Settings) -> None:
+    if not _absolute(m.root):
+        raise ConfigError("[mira15] root must be an absolute path")
+    if not m.run_dirs:
+        raise ConfigError("[mira15] run_dirs must name at least one run")
+    for run in m.run_dirs:
+        if _absolute(run) or ".." in PurePosixPath(run.replace("\\", "/")).parts:
+            raise ConfigError("[mira15] run_dirs must be relative to root")
+    if not re.fullmatch(r"auto|cpu|cuda(:\d)?", m.device):
+        raise ConfigError("[mira15] device must be auto, cpu, cuda or cuda:N")
+    if m.results_file and not _absolute(m.results_file):
+        raise ConfigError("[mira15] results_file must be an absolute path")
 
 
 def validate_camera(c: CameraSettings) -> None:
@@ -87,6 +113,8 @@ def validate_camera(c: CameraSettings) -> None:
         raise ConfigError("[camera] yolo_sha256 must be the file's SHA-256 (64 lowercase hex characters)")
     if not (160 <= c.imgsz <= 1280 and c.imgsz % 32 == 0):
         raise ConfigError("[camera] imgsz must be a multiple of 32 in 160-1280")
+    if c.preview_port and not (1024 <= c.preview_port <= 65535):
+        raise ConfigError("[camera] preview_port must be 0 (off) or 1024-65535")
     if not re.fullmatch(r"auto|cpu|cuda(:\d)?|\d", c.device):
         raise ConfigError("[camera] device must be auto, cpu, cuda, cuda:N or N")
     if not (0.05 <= c.person_conf <= 0.95 and 0.05 <= c.keypoint_conf <= 0.95):
@@ -97,6 +125,8 @@ def validate_camera(c: CameraSettings) -> None:
         raise ConfigError("[camera] depth range must satisfy 0.3 <= depth_min_m < depth_max_m <= 8")
     if c.packet_pipeline not in ("auto", "cuda", "opengl", "cpu"):
         raise ConfigError("[camera] packet_pipeline must be auto, cuda, opengl or cpu")
+    if c.image not in ("registered", "color"):
+        raise ConfigError("[camera] image must be registered or color")
 
 
 def _camera(parser: configparser.ConfigParser) -> CameraSettings:
@@ -116,6 +146,9 @@ def _camera(parser: configparser.ConfigParser) -> CameraSettings:
         depth_max_m=float(c.get("depth_max_m", d.depth_max_m)),
         packet_pipeline=c.get("packet_pipeline", d.packet_pipeline).strip(),
         swap_left_right=c.getboolean("swap_left_right", fallback=d.swap_left_right),
+        image=c.get("image", d.image).strip(),
+        unmirror=c.getboolean("unmirror", fallback=d.unmirror),
+        preview_port=int(c.get("preview_port", d.preview_port)),
     )
 
 
@@ -164,6 +197,25 @@ def _scoring(parser: configparser.ConfigParser) -> ScoringSettings:
                            model_dir=sec.get("model_dir", "").strip(), sha256=sha)
 
 
+def _mira15(parser: configparser.ConfigParser) -> Mira15Settings:
+    d = Mira15Settings()
+    if not parser.has_section("mira15"):
+        return d
+    sec = parser["mira15"]
+    unknown = set(sec) - {"enabled", "root", "run_dirs", "camera_config", "device", "results_file"}
+    if unknown:
+        raise ConfigError(f"[mira15] unknown keys: {', '.join(sorted(unknown))}")
+    runs = sec.get("run_dirs")
+    return Mira15Settings(
+        enabled=sec.getboolean("enabled", fallback=False),
+        root=sec.get("root", d.root).strip(),
+        run_dirs=tuple(r.strip() for r in runs.split(",") if r.strip()) if runs else d.run_dirs,
+        camera_config=sec.get("camera_config", d.camera_config).strip(),
+        device=sec.get("device", d.device).strip(),
+        results_file=sec.get("results_file", d.results_file).strip(),
+    )
+
+
 def load_config(path: str) -> Config:
     parser = configparser.ConfigParser(interpolation=None)
     if not Path(path).is_file():
@@ -189,6 +241,7 @@ def load_config(path: str) -> Config:
             camera=_camera(parser),
             reps=_reps(parser),
             scoring=_scoring(parser),
+            mira15=_mira15(parser),
         ).validate()
     except ValueError as error:
         raise ConfigError(f"invalid value: {error}") from error
