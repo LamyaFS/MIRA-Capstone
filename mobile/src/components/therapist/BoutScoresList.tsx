@@ -1,11 +1,20 @@
-// Therapist only: the AI movement-quality estimate of each bout (5 repetitions)
-// of one exercise, each set's average and the exercise average (means of the
-// scored bouts), labelled "AI estimate". Never used on patient screens.
+// Therapist only: the AI movement-quality estimate (TS out of 50) of each bout
+// (5 repetitions) of one exercise, each set's average and the exercise average
+// (mean TS of the scored bouts), labelled "AI estimate"; rough estimates carry a
+// "Low confidence" tag. Never used on patient screens.
 
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Badge } from '@/components/ui/Badge';
-import { AI_ESTIMATE, averageOf, bySet, formatAverage, formatBoutScore, type BoutScore } from '@/lib/boutScores';
+import {
+  AI_ESTIMATE,
+  averageOf,
+  bySet,
+  formatAverage,
+  formatBoutScore,
+  LOW_CONFIDENCE,
+  type BoutScore,
+} from '@/lib/boutScores';
 import { colors, spacing, typography } from '@/theme';
 
 export function BoutScoresList({ scores }: { scores: BoutScore[] }) {
@@ -21,9 +30,10 @@ export function BoutScoresList({ scores }: { scores: BoutScore[] }) {
         <View key={set.setNumber} style={styles.set}>
           <Text style={[typography.caption, styles.setTitle]}>Set {set.setNumber}</Text>
           {set.bouts.map((s) => (
-            <Text key={s.boutNumber} style={typography.caption}>
-              {formatBoutScore(s)}
-            </Text>
+            <View key={s.boutNumber} style={styles.bout}>
+              <Text style={[typography.caption, styles.flex]}>{formatBoutScore(s)}</Text>
+              {s.lowConfidence ? <Badge label={LOW_CONFIDENCE} tone="warning" /> : null}
+            </View>
           ))}
           {set.average ? <Text style={typography.caption}>{formatAverage('Set average', set.average)}</Text> : null}
         </View>
@@ -37,6 +47,8 @@ const styles = StyleSheet.create({
   box: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   set: { gap: 2 },
+  bout: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  flex: { flexShrink: 1 },
   setTitle: { fontWeight: '600' },
   average: { fontWeight: '600', color: colors.text },
 });
