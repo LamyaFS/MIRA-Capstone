@@ -174,7 +174,8 @@ class ConfigFile(unittest.TestCase):
     def test_phrase_file_of_the_kiosk(self):
         phrases = load_phrases(str(PHRASES))
         self.assertIn("i'm ready", phrases)
-        self.assertIn("done", phrases)
+        self.assertIn("i'm done", phrases)
+        self.assertNotIn("done", phrases)  # too generic since done-five was removed
         self.assertEqual(len(phrases), len(set(phrases)))
         self.assertTrue(all(p == normalize(p) for p in phrases))
 
