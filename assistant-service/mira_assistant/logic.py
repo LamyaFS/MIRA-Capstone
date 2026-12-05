@@ -66,6 +66,8 @@ def parse_turn(body: dict) -> dict:
 
 
 NOT_CAUGHT = "Sorry, I didn't quite catch that. Could you say it again?"
+CANNOT = "Sorry, I can't do that from this screen."
+PROMISE = re.compile(r"\b(i'll|i will|i'm going to|let's|let me|i'm ready to)\b.{0,25}\b(start|begin|do|stop|end|wait|skip|go|continue|play)\b|\bsay start\b", re.I)
 
 
 def _words(text: str) -> list[str]:
@@ -126,4 +128,6 @@ class Assistant:
         reply = safe_reply(reply)
         if reply and parrots(reply, text):
             reply = NOT_CAUGHT
+        elif reply and PROMISE.search(reply) and not turn["commands"]:
+            reply = turn["status"] or CANNOT
         return answer("reply", reply=reply) if reply else answer("none")

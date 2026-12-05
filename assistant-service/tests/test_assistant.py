@@ -235,3 +235,19 @@ class Guards(unittest.TestCase):
         self.assertIn("On screen: Today's session is complete.", messages[-1]["content"])
         with self.assertRaises(RequestError):
             parse_turn({"text": "x", "status": 5})
+
+
+class Promises(unittest.TestCase):
+    def test_no_promises_when_nothing_can_be_done(self):
+        from mira_assistant.logic import CANNOT
+        idle = {"text": "x", "screen": "robot idle screen", "status": "Today's session is complete."}
+        for reply in ("Okay, I'll start the session.", "Okay, I'm ready to start.", "Okay, I'll stop now.",
+                      "Take your time. Just say start when you are ready."):
+            out = Assistant(FakeLlm(("none", reply)), Reports("")).turn(parse_turn({**idle, "text": "can we start"}))
+            self.assertEqual(out["reply"], "Today's session is complete.", reply)
+        out = Assistant(FakeLlm(("none", "I'll start now.")), Reports("")).turn(parse_turn({"text": "start"}))
+        self.assertEqual(out["reply"], CANNOT)
+        out = Assistant(FakeLlm(("none", "You're welcome.")), Reports("")).turn(parse_turn({**idle, "text": "thank you"}))
+        self.assertEqual(out["reply"], "You're welcome.")
+        out = Assistant(FakeLlm(("none", "Okay, I'll start when you say so.")), Reports("")).turn(turn("hmm"))
+        self.assertEqual(out["reply"], "Okay, I'll start when you say so.")
