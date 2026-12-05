@@ -1,3 +1,6 @@
+import contextlib
+import hashlib
+import io
 import itertools
 import json
 import os
@@ -8,7 +11,7 @@ import numpy as np
 
 from pose_service.config import ConfigError, load_config
 from pose_service.kinect_yolo import CameraSettings, Detections, Intrinsics, KinectYoloSource
-from pose_service.mira15 import Lifted, Mira15Scorer, Mira15Settings
+from pose_service.mira15 import Lifted, Mira15Scorer, Mira15Settings, checkpoint_digest, main as digest_main
 from pose_service.scoring import BoutAnalyzer, FrameBuffer, ScoringSettings
 from pose_service.sources import PoseFrame
 from tests.helpers import temp_dir
@@ -204,6 +207,50 @@ class Scorer(unittest.TestCase):
                 Mira15Scorer(Mira15Settings(enabled=True, root=tmp))
 
 
+def fake_release(tmp: str) -> Path:
+    """A release whose code must never be imported: loading it fails the test."""
+    root = Path(tmp)
+    (root / "integration").mkdir()
+    (root / "integration" / "mira_scoring_api.py").write_text("raise AssertionError('release imported')\n")
+    for run, data in (("runs/a", b"first"), ("runs/b", b"second")):
+        (root / run / "ex1").mkdir(parents=True)
+        (root / run / "ex1" / "best.pt").write_bytes(data)
+    return root
+
+
+class PinnedCheckpoints(unittest.TestCase):
+    def test_digest_covers_every_checkpoint_in_order(self):
+        with temp_dir() as tmp:
+            root = fake_release(tmp)
+            self.assertEqual(checkpoint_digest(root, ["runs/a", "runs/b"]), hashlib.sha256(b"firstsecond").hexdigest())
+            self.assertNotEqual(checkpoint_digest(root, ["runs/b", "runs/a"]), checkpoint_digest(root, ["runs/a", "runs/b"]))
+
+    def test_changed_checkpoints_are_refused_before_anything_is_loaded(self):
+        with temp_dir() as tmp:
+            root = fake_release(tmp)
+            pinned = checkpoint_digest(root, ["runs/a", "runs/b"])
+            (root / "runs/b/ex1/best.pt").write_bytes(b"tampered")
+            settings = Mira15Settings(enabled=True, root=str(root), run_dirs=("runs/a", "runs/b"), checkpoint_sha256=pinned)
+            with self.assertRaisesRegex(RuntimeError, "do not match the pinned SHA-256"):
+                Mira15Scorer(settings)
+
+    def test_no_pin_is_refused(self):
+        with temp_dir() as tmp:
+            root = fake_release(tmp)
+            with self.assertRaisesRegex(RuntimeError, "checkpoint_sha256 is not set"):
+                Mira15Scorer(Mira15Settings(enabled=True, root=str(root), run_dirs=("runs/a",)))
+
+    def test_helper_prints_the_value_to_pin(self):
+        with temp_dir() as tmp:
+            root = fake_release(tmp)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(digest_main([str(root), "runs/a", "runs/b"]), 0)
+            self.assertIn(f"checkpoint_sha256 = {hashlib.sha256(b'firstsecond').hexdigest()}", out.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(digest_main([str(root), "runs/none"]), 1)
+
+
 class CameraLifter(unittest.TestCase):
     def test_lifter_output_rides_on_the_frame(self):
         xy = np.zeros((17, 2))
@@ -255,12 +302,14 @@ enabled = true
 root = {root}
 run_dirs = runs/all_seed145, runs/all_seed146
 results_file = /var/lib/mira/scores.jsonl
+{pin}
 """
 
 
 class Config(unittest.TestCase):
     def load(self, **kw):
-        values = {"source": "kinect_yolo", "sha": "0" * 64, "image": "color", "root": "/home/jetson/MIRA15_release"}
+        values = {"source": "kinect_yolo", "sha": "0" * 64, "image": "color", "root": "/home/jetson/MIRA15_release",
+                  "pin": "checkpoint_sha256 = " + "AB" * 32}
         values.update(kw)
         with temp_dir() as tmp:
             path = Path(tmp) / "config.ini"
@@ -274,6 +323,12 @@ class Config(unittest.TestCase):
         self.assertEqual(config.camera.image, "color")
         self.assertEqual(config.mira15.results_file, "/var/lib/mira/scores.jsonl")
         self.assertFalse(config.camera.unmirror)
+        self.assertEqual(config.mira15.checkpoint_sha256, "ab" * 32)
+
+    def test_checkpoint_pin_is_required(self):
+        for pin in ("", "checkpoint_sha256 =", "checkpoint_sha256 = " + "a" * 63, "checkpoint_sha256 = <SHA>"):
+            with self.subTest(pin=pin), self.assertRaisesRegex(ConfigError, "checkpoint_sha256"):
+                self.load(pin=pin)
 
     def test_unmirror(self):
         self.assertTrue(self.load(image="color\nunmirror = true").camera.unmirror)
@@ -301,7 +356,9 @@ ROOT = os.environ.get("MIRA15_ROOT")
 class RealModels(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.scorer = Mira15Scorer(Mira15Settings(enabled=True, root=ROOT, device="cpu"))
+        runs = Mira15Settings().run_dirs
+        cls.scorer = Mira15Scorer(Mira15Settings(enabled=True, root=ROOT, device="cpu",
+                                                 checkpoint_sha256=checkpoint_digest(Path(ROOT), runs)))
 
     def test_lift_matches_the_depth(self):
         xy = np.zeros((17, 2))

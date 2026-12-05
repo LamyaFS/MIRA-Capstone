@@ -194,6 +194,21 @@ Then run the step 2 `check` again. **Expect:** `scoring models OK (E1-E5, pinned
 else works, including the exercise check and its warning; the overlay shows
 "Not scored: scoring unavailable".
 
+**For the presentation the template uses MIRA15 instead** (`[scoring] enabled = false`,
+`[mira15] enabled = true`): step 2b is then not needed; do step 2c.
+
+### 2c. Pin the MIRA15 checkpoints (once)
+
+The MIRA15 weights stay in the dashboard folder (never in git). Print their combined SHA-256:
+```
+cd ~/mira/pose-service
+$DASH/.venv/bin/python -B -m pose_service.mira15 $DASH runs/all_seed145 runs/all_seed146 runs/all_seed147
+```
+**Expect:** the number of checkpoints found (one `ex*/best.pt` per exercise in each run) and a
+line `checkpoint_sha256 = <64 hex>`. Copy that line into `[mira15]` in `config.ini`, then run
+the step 2 `check` again. **Expect:** `MIRA15 scorer OK (3 models, sha256 …)`. The service
+refuses to start while the line is missing, and whenever a checkpoint changes.
+
 ## 3. Close the dashboard
 
 Only one program can use the Kinect. Close the Kinect Model Test Lab and Protonect, then:
@@ -224,6 +239,7 @@ LD_LIBRARY_PATH=~/freenect2/lib $DASH/.venv/bin/python -I -B run.py serve --conf
 | `found no Kinect` | The Kinect is busy or not connected. | Repeat step 3, then replug the Kinect. |
 | `YOLO model SHA-256 mismatch` | Wrong hash in `config.ini`. | Fix the hash in `config.ini`. |
 | `scoring model for E… not found` / `SHA-256 does not match` | Step 2b not done, or a wrong file. | Redo step 2b, or set `[scoring] enabled = false`. |
+| `checkpoint_sha256 …` / `MIRA15 checkpoints do not match the pinned SHA-256` | Step 2c not done, or the MIRA15 weights changed. | Redo step 2c; if the weights changed, ask Sara which set is right first. |
 | `stopped: pose source failed: …` | Something failed after start. | Send me the whole log. |
 | `ultralytics` or `pylibfreenect2` import error | Wrong Python or library path. | Check `$DASH` and the `LD_LIBRARY_PATH` prefix. |
 

@@ -28,12 +28,24 @@ class Mira15Settings:
     camera_config: str = "configs/mira_kinect_v2.yaml"
     device: str = "auto"
     results_file: str = ""
+    # SHA-256 over every runs/*/ex*/best.pt (checkpoint_digest). Required when
+    # enabled; checked BEFORE any checkpoint is loaded (they are pickles).
+    checkpoint_sha256: str = ""
 
 
 @dataclass(frozen=True)
 class Lifted:
     xyz: np.ndarray
     valid: np.ndarray
+
+
+def verify_digest(actual: str, pinned: str) -> None:
+    """Refuse checkpoints that are not exactly the pinned set."""
+    if not pinned:
+        raise RuntimeError("[mira15] checkpoint_sha256 is not set (python -m pose_service.mira15 <root> <run_dir>...)")
+    if actual != pinned:
+        raise RuntimeError(f"MIRA15 checkpoints do not match the pinned SHA-256 "
+                           f"(found {actual[:12]}..., expected {pinned[:12]}...)")
 
 
 def checkpoint_digest(root: Path, run_dirs: Sequence[str]) -> str:
@@ -58,6 +70,9 @@ class Mira15Scorer:
             for run in settings.run_dirs:
                 if not list((root / run).glob("ex*/best.pt")):
                     raise RuntimeError(f"no MIRA15 checkpoints in {root / run}")
+            if digest is None:
+                digest = checkpoint_digest(root, settings.run_dirs)
+            verify_digest(digest, settings.checkpoint_sha256)
             if str(root) not in sys.path:
                 sys.path.insert(0, str(root))
         if service_factory is None:
@@ -114,9 +129,29 @@ class Mira15Scorer:
             log.warning("could not write the results file: %s", error)
 
 
+def main(argv: Sequence[str] | None = None) -> int:
+    """Print the checkpoint digest to pin: python -m pose_service.mira15 <root> <run_dir>..."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) < 2:
+        print("usage: python -m pose_service.mira15 <root> <run_dir> [<run_dir>...]", file=sys.stderr)
+        return 2
+    root, runs = Path(args[0]), args[1:]
+    files = sum(len(list((root / run).glob("ex*/best.pt"))) for run in runs)
+    if not files:
+        print(f"no ex*/best.pt under {root} for {', '.join(runs)}", file=sys.stderr)
+        return 1
+    print(f"{files} checkpoints")
+    print(f"checkpoint_sha256 = {checkpoint_digest(root, runs)}")
+    return 0
+
+
 def _plain(value):
     if isinstance(value, (np.floating, np.integer)):
         return value.item()
     if isinstance(value, float) and not math.isfinite(value):
         return None
     return str(value)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

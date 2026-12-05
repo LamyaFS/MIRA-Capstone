@@ -24,6 +24,9 @@ mirror_hold_seconds = 1
 # Check 4: absolute path of yolo11n-pose.pt and its SHA-256 (64 lowercase hex).
 yolo_model = <ABSOLUTE PATH>/yolo11n-pose.pt
 yolo_sha256 = <SHA-256 FROM CHECK 4>
+# MIRA15 scoring needs the colour image (unmirrored).
+image = color
+unmirror = true
 # Same as the dashboard (check 5 shows its values; use them if they differ).
 imgsz = 512
 device = auto
@@ -36,14 +39,27 @@ packet_pipeline = auto
 # Change only if the mirror check says labels_swapped.
 swap_left_right = false
 
-# Movement-quality score per bout of 5 repetitions (AI estimate). Models copied in step 2b.
-# The exercise check per bout runs without them.
-# Set enabled = false to run without scoring.
+# Movement-quality score per bout of 5 repetitions (AI estimate).
+# Active model: MIRA15 (Sara's ensemble, TS out of 50 only), see [mira15] below.
+# The KIMORE models (PO + CF) stay available but are switched off; only one
+# scorer can be enabled. The exercise check per bout runs without either.
 [scoring]
-enabled = true
+enabled = false
 model_dir = /opt/mira/models/scoring
 sha256_e1 = 38aafde86fbc5e9e7cfeed1570939d9cec361d7559f4267215171fab905bc631
 sha256_e2 = 1bb6530d0c7e16ad6ab60f1b396a16cdfe009848c966c4967de8995b19666db8
 sha256_e3 = 52cf80078bdc99b62571486c47dc67804c11be921cf0ec02b0fa5a438226f651
 sha256_e4 = 1c4a7dc9c5b4c21726a5d4c602673770aa7a5e1f613ca6cf2979da20308516c0
 sha256_e5 = 636d388ea6f8d5ca99a42ae0207be2274dcb23139af563a7afb6a7f8ce5b5d7a
+
+[mira15]
+enabled = true
+# The MIRA15 release (integration/, rehab15/, configs/, runs/); weights stay outside git.
+root = <DASH>
+run_dirs = runs/all_seed145, runs/all_seed146, runs/all_seed147
+camera_config = configs/mira_kinect_v2.yaml
+device = auto
+results_file = <DASH>/../results/mira15_scores.jsonl
+# SHA-256 over all ex*/best.pt of run_dirs; checked before any checkpoint is loaded.
+#   cd ~/mira-kit/pose-service && python -m pose_service.mira15 <DASH> runs/all_seed145 runs/all_seed146 runs/all_seed147
+checkpoint_sha256 = <SHA-256 FROM pose_service.mira15>

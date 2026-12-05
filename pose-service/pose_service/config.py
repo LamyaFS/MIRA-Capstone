@@ -104,6 +104,9 @@ def validate_mira15(m: Mira15Settings) -> None:
         raise ConfigError("[mira15] device must be auto, cpu, cuda or cuda:N")
     if m.results_file and not _absolute(m.results_file):
         raise ConfigError("[mira15] results_file must be an absolute path")
+    if not re.fullmatch(r"[0-9a-f]{64}", m.checkpoint_sha256):
+        raise ConfigError("[mira15] checkpoint_sha256 must be 64 lowercase hex characters "
+                          "(python -m pose_service.mira15 <root> <run_dir>... prints it)")
 
 
 def validate_camera(c: CameraSettings) -> None:
@@ -202,7 +205,7 @@ def _mira15(parser: configparser.ConfigParser) -> Mira15Settings:
     if not parser.has_section("mira15"):
         return d
     sec = parser["mira15"]
-    unknown = set(sec) - {"enabled", "root", "run_dirs", "camera_config", "device", "results_file"}
+    unknown = set(sec) - {"enabled", "root", "run_dirs", "camera_config", "device", "results_file", "checkpoint_sha256"}
     if unknown:
         raise ConfigError(f"[mira15] unknown keys: {', '.join(sorted(unknown))}")
     runs = sec.get("run_dirs")
@@ -213,6 +216,7 @@ def _mira15(parser: configparser.ConfigParser) -> Mira15Settings:
         camera_config=sec.get("camera_config", d.camera_config).strip(),
         device=sec.get("device", d.device).strip(),
         results_file=sec.get("results_file", d.results_file).strip(),
+        checkpoint_sha256=sec.get("checkpoint_sha256", d.checkpoint_sha256).strip().lower(),
     )
 
 
