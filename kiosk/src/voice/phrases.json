@@ -22,6 +22,7 @@
     "next": ["next exercise", "next", "continue", "go on", "let's continue", "next one", "move on", "finish session", "finish", "okay"],
     "finish": ["finish", "done", "close", "thank you", "thanks", "finish session", "all done", "goodbye", "okay"],
     "yes": ["yes", "yeah", "yes please", "sure", "confirm", "yes i am", "yes i'm sure", "i'm sure", "of course", "okay", "ok"],
-    "no": ["no", "nope", "no thanks", "no thank you", "don't", "not now", "keep going", "go back", "cancel", "never mind"]
+    "no": ["no", "nope", "no thanks", "no thank you", "don't", "not now", "keep going", "go back", "cancel", "never mind"],
+    "resume": ["continue", "let's continue", "i'm okay", "i'm ok", "i'm fine", "i feel better", "i'm ready", "ready", "keep going", "resume", "i'm good"]
   }
 }

@@ -7,7 +7,7 @@ import { buildSessionSummary, MOVEMENT_QUALITY, prescribedTotalRepetitions, type
 import { PROGRESS_SOURCE_LABELS } from '../execution/exerciseProgress';
 import { exerciseTitle } from '../lib/format';
 import type { KioskSessionExercise } from '../types';
-import { useVoiceCommands } from '../voice/registry';
+import { useAssistantContext, useVoiceCommands } from '../voice/registry';
 import { Icon } from './Icon';
 
 interface Props {
@@ -21,6 +21,7 @@ interface Props {
 
 export function SessionSummary({ exercises, results, completed, skipped, total, onFinish }: Props) {
   useVoiceCommands([{ id: 'finish', run: onFinish }]);
+  useAssistantContext({ screen: 'session summary' });
   const rows = buildSessionSummary(exercises, results);
   const sources = new Set(rows.flatMap((row) => (row.kind === 'completed' ? [row.result.source] : [])));
   return (

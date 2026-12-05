@@ -38,7 +38,8 @@ import { useCameraReps } from '../monitoring/useCameraReps';
 import type { KioskSessionExercise } from '../types';
 import { browserSpeechEngine, buildSpokenSegments, SpokenGuidanceController } from '../speech/spokenGuidance';
 import { useSpokenGuidance } from '../speech/useSpokenGuidance';
-import { useVoiceCommands } from '../voice/registry';
+import { useAssistantContext, useVoiceCommands } from '../voice/registry';
+import { scoreSpeech } from '../execution/scoreSpeech';
 import { DoseTiles } from './DoseTiles';
 import { ExerciseImage } from './ExerciseImage';
 import { ExerciseVideo } from './ExerciseVideo';
@@ -111,6 +112,7 @@ export function PrepareScreen({ exercise, index, total, busy, error, onBegin, on
     { id: 'play-audio', run: speech.listen, enabled: speech.supported && speech.hasContent && !speech.speaking },
     { id: 'stop-audio', run: speech.stop, enabled: speech.speaking },
   ]);
+  useAssistantContext({ screen: 'exercise instructions', exercise: exerciseTitle(exercise) });
   return (
     <main className="screen prep">
       <header className="prep-head">
@@ -303,6 +305,7 @@ export function ExecuteScreen({
   // ONE speech controller for every live cue: rest, "Next set", the spoken
   // count and the set-complete prompt (two controllers would cut each other off).
   const [cues] = useState(() => new SpokenGuidanceController(browserSpeechEngine(), () => undefined));
+  const [scoreVoice] = useState(() => browserSpeechEngine());
   useEffect(() => () => cues.stop(), [cues]); // leaving the screen silences the cues
 
   // Camera repetition counting (off unless VITE_MIRA_REP_COUNTING_ENABLED=true).
@@ -367,6 +370,8 @@ export function ExecuteScreen({
       .then(async () => {
         const result = await analyzeBout(boutConfig.feedUrl, exercise, bout.startMs, bout.endMs);
         report(bout, result);
+        const line = scoreSpeech(result);
+        if (line && mountedRef.current && scoreVoice) scoreVoice.speak(line, { onEnd: () => undefined, onError: () => undefined });
         if (result.check.result === 'different_exercise') holdWarning(bout.startMs);
       })
       .catch(() => undefined); // never affects the session
@@ -451,6 +456,20 @@ export function ExecuteScreen({
     { id: 'skip-exercise', run: onSkip, enabled: !busy, confirm: 'skip this exercise' },
     { id: 'end-session', run: onEnd, enabled: !busy, confirm: 'end the session' },
   ]);
+  const lastScored = [...scores].reverse().find((item) => item.result.scored)?.result;
+  useAssistantContext({
+    screen: resting ? 'rest between sets' : done ? 'exercise finished' : 'exercise in progress',
+    exercise: exerciseTitle(exercise),
+    set: displaySet,
+    sets: progress.prescribedSets,
+    reps: progress.repetitionsInSet,
+    target: progress.prescribedRepetitions,
+    lastScore: lastScored?.scored ? lastScored.ts : null,
+    onResume: () => {
+      const now = Date.now();
+      trackerRef.current = { ...trackerRef.current, startMs: now, lastProgressMs: now };
+    },
+  });
   const countSource: ProgressSource = usedCamera ? (corrected ? 'camera-corrected' : 'camera') : 'manual-development';
   const liveSource: ProgressSource = camera.source === 'camera' ? (corrected ? 'camera-corrected' : 'camera') : countSource;
 

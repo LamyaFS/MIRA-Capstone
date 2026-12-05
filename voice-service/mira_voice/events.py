@@ -16,6 +16,8 @@ class Utterance:
     text: str
     confidence: float
     duration_ms: int
+    source: str = "vosk"
+    delay_ms: int = 0
 
 
 class EventLog:
@@ -44,5 +46,5 @@ class EventLog:
         return {
             "latest": latest,
             "events": [{"seq": s, "text": u.text, "confidence": round(u.confidence, 3),
-                        "durationMs": u.duration_ms, "ageMs": int((now - t) * 1000)} for s, t, u in rows],
+                        "durationMs": u.duration_ms, "source": u.source, "delayMs": u.delay_ms, "ageMs": int((now - t) * 1000)} for s, t, u in rows],
         }

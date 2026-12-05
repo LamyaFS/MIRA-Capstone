@@ -14,6 +14,7 @@
 // on-device English voice exists, guidance reports itself unavailable.
 
 import { instructionSteps } from '../lib/videoMedia.ts';
+import { noteSpoken } from '../voice/echo.ts';
 
 export interface SpokenExercise {
   name: string | null | undefined;
@@ -188,6 +189,7 @@ export function browserSpeechEngine(scope: unknown = typeof window === 'undefine
       utterance.lang = selected.lang; // English only for now (no translations)
       utterance.onend = onEnd;
       utterance.onerror = onError;
+      noteSpoken(text);
       synth.speak(utterance);
     },
     cancel() {

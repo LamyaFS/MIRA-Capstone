@@ -21,6 +21,8 @@ export interface HeardEvent {
   text: string;
   durationMs: number;
   ageMs: number;
+  source: 'vosk' | 'whisper';
+  delayMs: number;
 }
 
 export interface VoicePoll {
@@ -39,7 +41,14 @@ export function parsePoll(value: unknown): VoicePoll | null {
     if (typeof item !== 'object' || item === null) continue;
     const e = item as Record<string, unknown>;
     if (!isCount(e.seq) || typeof e.text !== 'string' || !isCount(e.durationMs) || !isCount(e.ageMs)) continue;
-    events.push({ seq: e.seq, text: e.text.slice(0, MAX_TEXT), durationMs: e.durationMs, ageMs: e.ageMs });
+    events.push({
+      seq: e.seq,
+      text: e.text.slice(0, MAX_TEXT),
+      durationMs: e.durationMs,
+      ageMs: e.ageMs,
+      source: e.source === 'whisper' ? 'whisper' : 'vosk',
+      delayMs: isCount(e.delayMs) ? e.delayMs : 0,
+    });
   }
   return { latest: r.latest, events };
 }
@@ -70,6 +79,6 @@ export async function pollVoice(
 }
 
 export function overlapsOwnSpeech(event: HeardEvent, receivedMs: number, lastSpeechMs: number, guardMs = 500): boolean {
-  const startedMs = receivedMs - event.ageMs - event.durationMs;
+  const startedMs = receivedMs - event.ageMs - event.delayMs - event.durationMs;
   return startedMs <= lastSpeechMs + guardMs;
 }

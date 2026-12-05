@@ -8,7 +8,7 @@ import type { RecordedResult } from '../execution/exerciseResults';
 import { prescribedTotalRepetitions } from '../execution/exerciseResults';
 import { exerciseTitle } from '../lib/format';
 import type { KioskSessionExercise } from '../types';
-import { useVoiceCommands } from '../voice/registry';
+import { useAssistantContext, useVoiceCommands } from '../voice/registry';
 import { ExerciseImage } from './ExerciseImage';
 import { Icon } from './Icon';
 import { AiScoreCard, MovementQualityCard, SourceTag, Tally } from './ProgressParts';
@@ -27,6 +27,7 @@ interface Props {
 
 export function ExerciseResultScreen({ exercise, index, total, result, isLast, scores, busy, error, onContinue }: Props) {
   useVoiceCommands([{ id: 'next', run: onContinue, enabled: !busy }]);
+  useAssistantContext({ screen: 'exercise result' });
   return (
     <main className="screen results">
       <header className="results-head">

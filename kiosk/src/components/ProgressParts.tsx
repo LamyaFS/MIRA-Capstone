@@ -86,6 +86,7 @@ export function AiScoreCard({ items, variant }: { items: readonly ScoredBout[]; 
           {summary.rows.map((row) => (
             <li key={row.label} className={row.low ? 'ai-score-low' : undefined}>
               {row.label}: {row.text}
+              <span className="ai-score-har">{row.recognised}</span>
             </li>
           ))}
         </ul>

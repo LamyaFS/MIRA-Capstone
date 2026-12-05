@@ -22,6 +22,11 @@ class Config:
     listen_host: str = "127.0.0.1"
     listen_port: int = 8767
     allowed_origins: tuple[str, ...] = field(default=("http://127.0.0.1:8080", "http://127.0.0.1:5173"))
+    whisper_url: str = ""
+    command_confidence: float = 0.9
+    min_audio_ms: int = 400
+    min_rms: float = 200.0
+    whisper_all: bool = False
 
     def validate(self) -> "Config":
         if self.listen_host != "127.0.0.1":
@@ -41,6 +46,14 @@ class Config:
             raise ConfigError("sample_rate must be 8000, 16000, 22050, 44100 or 48000")
         if not (0.0 <= self.min_confidence <= 1.0):
             raise ConfigError("min_confidence must be 0-1")
+        if self.whisper_url and not re.fullmatch(r"http://127\.0\.0\.1:\d{2,5}/[A-Za-z0-9/_-]*", self.whisper_url):
+            raise ConfigError("whisper_url must be a loopback http URL such as http://127.0.0.1:8770/inference")
+        if not (0.0 <= self.command_confidence <= 1.0):
+            raise ConfigError("command_confidence must be 0-1")
+        if not (100 <= self.min_audio_ms <= 5000):
+            raise ConfigError("min_audio_ms must be 100-5000")
+        if not (0.0 <= self.min_rms <= 10000.0):
+            raise ConfigError("min_rms must be 0-10000")
         return self
 
 
@@ -56,7 +69,8 @@ def load_config(path: str) -> Config:
         raise ConfigError("missing [voice] section")
     sec = parser["voice"]
     known = {"model_path", "phrases_file", "device", "sample_rate", "grammar", "min_confidence", "listen_host",
-             "listen_port", "allowed_origins"}
+             "listen_port", "allowed_origins", "whisper_url", "command_confidence", "min_audio_ms", "min_rms",
+             "whisper_all"}
     unknown = set(sec) - known
     if unknown:
         raise ConfigError(f"[voice] unknown keys: {', '.join(sorted(unknown))}")
@@ -73,6 +87,11 @@ def load_config(path: str) -> Config:
             listen_host=sec.get("listen_host", d.listen_host).strip(),
             listen_port=int(sec.get("listen_port", d.listen_port)),
             allowed_origins=tuple(o.strip() for o in origins.split(",") if o.strip()) if origins else d.allowed_origins,
+            whisper_url=sec.get("whisper_url", d.whisper_url).strip(),
+            command_confidence=float(sec.get("command_confidence", d.command_confidence)),
+            min_audio_ms=int(sec.get("min_audio_ms", d.min_audio_ms)),
+            min_rms=float(sec.get("min_rms", d.min_rms)),
+            whisper_all=sec.getboolean("whisper_all", fallback=d.whisper_all),
         ).validate()
     except ValueError as error:
         raise ConfigError(f"invalid value: {error}") from error

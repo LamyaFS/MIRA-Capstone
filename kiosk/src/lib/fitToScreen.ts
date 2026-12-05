@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from 'react';
 
-export const MIN_FIT = 0.55;
+export const MIN_FIT = 0.4;
 export const FIT_STEP = 0.03;
 const SLACK_PX = 2;
 

@@ -1,4 +1,4 @@
-import type { BoutResult, NotScoredReason } from '../monitoring/boutAnalysis.ts';
+import type { BoutResult, ExerciseCheck, NotScoredReason } from '../monitoring/boutAnalysis.ts';
 import { BOUT_REPETITIONS, type Bout } from '../monitoring/bouts.ts';
 
 export interface ScoredBout {
@@ -9,6 +9,7 @@ export interface ScoredBout {
 export interface AiScoreRow {
   label: string;
   text: string;
+  recognised: string;
   low: boolean;
 }
 
@@ -29,6 +30,21 @@ export const NOT_SCORED_TEXT: Record<NotScoredReason, string> = {
   unavailable: 'not scored (scoring unavailable)',
 };
 
+export const EXERCISE_LABELS: Record<string, string> = {
+  E1: 'Arm lift',
+  E2: 'Lateral trunk tilt',
+  E3: 'Trunk rotation',
+  E4: 'Pelvic rotation',
+  E5: 'Squat',
+};
+
+export function recognisedText(check: ExerciseCheck): string {
+  if (check.result === 'unavailable' || check.detected === null || check.confidence === null) return 'Recognised: unavailable';
+  const name = EXERCISE_LABELS[check.detected] ?? check.detected;
+  const verdict = check.result === 'match' ? 'matches' : check.result === 'different_exercise' ? 'different exercise' : 'uncertain';
+  return `Recognised: ${name} ${Math.round(check.confidence * 100)}% (${verdict})`;
+}
+
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
 export function summarizeScores(items: readonly ScoredBout[]): AiScoreSummary {
@@ -45,6 +61,7 @@ export function summarizeScores(items: readonly ScoredBout[]): AiScoreSummary {
       return {
         label: `Set ${bout.setNumber}, reps ${first}–${first + BOUT_REPETITIONS - 1}`,
         text: result.scored ? `${result.ts.toFixed(1)} / 50` : NOT_SCORED_TEXT[result.reason],
+        recognised: recognisedText(result.check),
         low: result.scored && result.lowConfidence,
       };
     }),

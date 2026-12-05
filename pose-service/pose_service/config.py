@@ -113,6 +113,8 @@ def validate_camera(c: CameraSettings) -> None:
         raise ConfigError("[camera] yolo_sha256 must be the file's SHA-256 (64 lowercase hex characters)")
     if not (160 <= c.imgsz <= 1280 and c.imgsz % 32 == 0):
         raise ConfigError("[camera] imgsz must be a multiple of 32 in 160-1280")
+    if c.preview_port and not (1024 <= c.preview_port <= 65535):
+        raise ConfigError("[camera] preview_port must be 0 (off) or 1024-65535")
     if not re.fullmatch(r"auto|cpu|cuda(:\d)?|\d", c.device):
         raise ConfigError("[camera] device must be auto, cpu, cuda, cuda:N or N")
     if not (0.05 <= c.person_conf <= 0.95 and 0.05 <= c.keypoint_conf <= 0.95):
@@ -145,6 +147,8 @@ def _camera(parser: configparser.ConfigParser) -> CameraSettings:
         packet_pipeline=c.get("packet_pipeline", d.packet_pipeline).strip(),
         swap_left_right=c.getboolean("swap_left_right", fallback=d.swap_left_right),
         image=c.get("image", d.image).strip(),
+        unmirror=c.getboolean("unmirror", fallback=d.unmirror),
+        preview_port=int(c.get("preview_port", d.preview_port)),
     )
 
 

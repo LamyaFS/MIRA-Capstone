@@ -35,11 +35,13 @@ from pathlib import Path
 
 import numpy as np
 
-from .model import TARGET_FRAMES, ModelError, sha256_file
+from .model import TARGET_FRAMES, YOLO_KEEP, ModelError, sha256_file
 from .preprocess import PreprocessError, fill_gaps, frames_to_sequence, resample_sequence, to_model_input
 from .sources import PoseFrame
 
 log = logging.getLogger("mira.pose.scoring")
+COCO_NAMES = {5: "l_shoulder", 6: "r_shoulder", 7: "l_elbow", 8: "r_elbow", 9: "l_wrist", 10: "r_wrist",
+              11: "l_hip", 12: "r_hip", 13: "l_knee", 14: "r_knee", 15: "l_ankle", 16: "r_ankle"}
 
 EXERCISES = ("E1", "E2", "E3", "E4", "E5")
 FILES = {f"E{n}": f"jetson_5fold_Es{n}.pt" for n in range(1, 6)}
@@ -169,12 +171,16 @@ class BoutAnalyzer:
         if sum(f.persons > 1 for f in frames) / len(frames) > s.max_multi_person_fraction:
             return None, "two_people", []
         seq = frames_to_sequence([f.joints if f.persons == 1 else {} for f in frames], self.flip_x)
-        if np.isfinite(seq).all(axis=2).mean(axis=0).min() < s.min_joint_fraction:
-            return None, "not_visible", []
+        seen = np.isfinite(seq).all(axis=2).mean(axis=0)
+        if seen.min() < s.min_joint_fraction:
+            log.info("not visible: joint fractions %s (need %.2f), %d frames, %d without a person",
+                     {COCO_NAMES.get(i, i): round(float(f), 2) for i, f in zip(YOLO_KEEP, seen)},
+                     s.min_joint_fraction, len(frames), sum(f.persons == 0 for f in frames))
+            return None, "not_visible", frames
         try:
             return fill_gaps(seq), None, frames
         except PreprocessError:
-            return None, "not_visible", []
+            return None, "not_visible", frames
 
     def _check(self, code: str, seq: np.ndarray) -> dict:
         if self.activity is None:
@@ -201,6 +207,11 @@ class BoutAnalyzer:
     def bout(self, code: str, t_from: float, t_to: float) -> dict:
         """The exercise check, then the score (unless it was another exercise)."""
         seq, reason, frames = self._sequence_and_frames(t_from, t_to)
+        if seq is None and reason == "not_visible" and self.mira15 is not None and frames:
+            scored = self._mira15(code, frames)
+            if scored.get("scored"):
+                scored["lowConfidence"] = True
+            return {"v": 2, "exercise": code, "check": dict(NO_CHECK), **scored}
         if seq is None:
             return {"v": 2, "exercise": code, "check": dict(NO_CHECK), "scored": False, "reason": reason}
         check = self._check(code, seq)
@@ -226,6 +237,7 @@ class BoutAnalyzer:
             return {"scored": False, "reason": "unavailable"}
         score = result.get("score")
         if not result.get("ok") or score is None:
+            log.info("MIRA15 gave no score: %s", {k: result.get(k) for k in ("error", "warnings", "n_frames", "valid")})
             return {"scored": False, "reason": "not_visible"}
         spread = result.get("spread")
         return {"scored": True, "po": None, "cf": None, "ts": round(min(max(float(score), 0.0), 50.0), 1),

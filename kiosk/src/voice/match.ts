@@ -64,6 +64,12 @@ export function commandScore(heard: readonly string[], id: VoiceCommandId): numb
   return Math.max(0, ...COMMAND_PHRASES[id].map((phrase) => phraseScore(heard, tokens(phrase))));
 }
 
+export function exactCommand(text: string, active: readonly VoiceCommandId[]): VoiceCommandId | null {
+  const heard = tokens(text).join(' ');
+  if (!heard) return null;
+  return active.find((id) => COMMAND_PHRASES[id].some((phrase) => tokens(phrase).join(' ') === heard)) ?? null;
+}
+
 export function matchCommand(text: string, active: readonly VoiceCommandId[]): VoiceCommandId | null {
   const heard = tokens(text);
   if (heard.length === 0) return null;

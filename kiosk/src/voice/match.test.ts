@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { COMMAND_PHRASES, matchCommand, phraseScore, similarity, tokens, wordMatch, type VoiceCommandId } from './match.ts';
+import { COMMAND_PHRASES, exactCommand, matchCommand, phraseScore, similarity, tokens, wordMatch, type VoiceCommandId } from './match.ts';
 
 const PREPARE: VoiceCommandId[] = ['ready', 'back-to-plan', 'skip-exercise', 'play-audio', 'play-video', 'pause-video', 'replay-video'];
 const EXECUTE: VoiceCommandId[] = ['done-five', 'add-one', 'remove-one', 'skip-exercise', 'end-session'];
@@ -82,4 +82,13 @@ test('phrase scores stay within 0-1 and exact phrases score 1', () => {
 
 test('every command has phrases', () => {
   for (const [id, list] of Object.entries(COMMAND_PHRASES)) assert.ok(list.length > 0, id);
+});
+
+test('an exact phrase picks its command at once, anything else is left to MIRA', () => {
+  assert.equal(exactCommand('Start.', ['start', 'skip-exercise']), 'start');
+  assert.equal(exactCommand('Cancel!', ['cancel-countdown']), 'cancel-countdown');
+  assert.equal(exactCommand('cancel', CONFIRM), 'no');
+  assert.equal(exactCommand('could you start please', ['start']), null);
+  assert.equal(exactCommand('stat', ['start']), null);
+  assert.equal(exactCommand('', ['start']), null);
 });

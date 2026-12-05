@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { adminAllowedDuring } from '../admin/visibility';
 import type { ScoredBout } from '../execution/aiScores';
-import { useVoiceCommands } from '../voice/registry';
+import { useAssistantContext, useVoiceCommands } from '../voice/registry';
 
 import { CURRENT_PROGRESS_SOURCE, type ProgressSource } from '../execution/exerciseProgress';
 import { confirmedResult, type RecordedResult } from '../execution/exerciseResults';
@@ -218,6 +218,7 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
     { id: 'finish-session', run: () => void advance(exercises), enabled: showsPlan && !current && !busy },
     { id: 'end-session', run: secondary.onEnd, enabled: showsPlan && !busy, confirm: 'end the session' },
   ]);
+  useAssistantContext(showsPlan ? { screen: 'session plan' } : null);
 
   let screen;
   if (gone) {

@@ -2,7 +2,7 @@
 // or details: those appear only after Start (from the robot or the phone).
 
 import type { RobotSession } from '../robot/robotState';
-import { useVoiceCommands } from '../voice/registry';
+import { useAssistantContext, useVoiceCommands } from '../voice/registry';
 import { Icon } from './Icon';
 
 const TEXT: Record<RobotSession, string> = {
@@ -22,6 +22,10 @@ interface Props {
 export function RobotIdleView({ session, busy, error, onStart }: Props) {
   const starting = busy || session === 'active';
   useVoiceCommands([{ id: 'start', run: onStart, enabled: !starting && session === 'available' }]);
+  useAssistantContext({
+    screen: 'robot idle screen',
+    status: `${TEXT[session]}${session === 'available' ? '' : ' A new session is started from the MIRA phone app.'}`,
+  });
   return (
     <main className="screen screen-center">
       <div className="card status-card robot-idle">

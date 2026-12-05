@@ -50,7 +50,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check":
         return 0
 
-    source = make_source(config, mira15)
+    preview = None
+    if config.source == "kinect_yolo" and config.camera.preview_port:
+        from .preview import Preview, PreviewServer  # noqa: PLC0415
+
+        preview = Preview()
+        preview_server = PreviewServer(preview, config.camera.preview_port)
+        threading.Thread(target=preview_server.serve_forever, name="camera-preview", daemon=True).start()
+        log.info("camera preview on 127.0.0.1:%d (open it through an SSH tunnel)", config.camera.preview_port)
+    source = make_source(config, mira15, preview)
     latest = LatestMessage()
     buffer = WindowBuffer(config.window_seconds, config.stride_seconds, config.min_frames, config.min_joint_fraction)
     mirror = MirrorCheck(flip_x=config.flip_x, hold_seconds=config.mirror_hold_seconds)
@@ -95,12 +103,12 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def make_source(config, mira15=None) -> PoseSource:
+def make_source(config, mira15=None, preview=None) -> PoseSource:
     if config.source == "synthetic":
         log.warning("SYNTHETIC source: predictions are meaningless (development only)")
         return SyntheticSource()
     if config.source == "kinect_yolo":
-        return KinectYoloSource(config.camera, lifter=mira15.lift if mira15 is not None else None)
+        return KinectYoloSource(config.camera, lifter=mira15.lift if mira15 is not None else None, preview=preview)
     return NullSource()
 
 

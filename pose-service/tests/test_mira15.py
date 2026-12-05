@@ -70,6 +70,26 @@ class BoutWithMira15(unittest.TestCase):
         self.assertIsNone(out["spread"])
         self.assertTrue(out["lowConfidence"])
 
+    def test_partly_visible_body_still_goes_to_mira15(self):
+        from dataclasses import replace
+
+        buffer = FrameBuffer()
+        amplitude, seconds = reps_profile(5, rep_seconds=2.5, pause_seconds=1.0)
+        for frame in frames("E5", amplitude, seconds, fps=30.0):
+            buffer.add(replace(frame, joints={k: v for k, v in frame.joints.items() if k != 15}))
+        fake = FakeMira15()
+        analyzer = BoutAnalyzer(buffer, ScoringSettings(), None, SQUAT, mira15=fake)
+        with self.assertLogs("mira.pose.scoring", "INFO"):
+            out = analyzer.bout("E5", 0.5, seconds - 0.5)
+        self.assertTrue(out["scored"])
+        self.assertTrue(out["lowConfidence"])
+        self.assertEqual(out["check"]["result"], "unavailable")
+        self.assertEqual(len(fake.calls), 1)
+        fake = FakeMira15({"ok": False, "score": None, "valid": False})
+        analyzer = BoutAnalyzer(buffer, ScoringSettings(), None, SQUAT, mira15=fake)
+        with self.assertLogs("mira.pose.scoring", "INFO"):
+            self.assertEqual(analyzer.bout("E5", 0.5, seconds - 0.5)["reason"], "not_visible")
+
     def test_no_score_is_not_visible(self):
         analyzer, a, b = self.analyzer(FakeMira15({"ok": False, "score": None, "valid": False}))
         out = analyzer.bout("E5", a, b)
@@ -253,6 +273,10 @@ class Config(unittest.TestCase):
         self.assertEqual(config.mira15.run_dirs, ("runs/all_seed145", "runs/all_seed146"))
         self.assertEqual(config.camera.image, "color")
         self.assertEqual(config.mira15.results_file, "/var/lib/mira/scores.jsonl")
+        self.assertFalse(config.camera.unmirror)
+
+    def test_unmirror(self):
+        self.assertTrue(self.load(image="color\nunmirror = true").camera.unmirror)
 
     def test_needs_the_colour_image(self):
         with self.assertRaises(ConfigError):
@@ -306,3 +330,49 @@ class RealModels(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class PreviewStream(unittest.TestCase):
+    def test_frames_only_while_someone_watches_and_the_page_is_loopback_only(self):
+        try:
+            import cv2  # noqa: F401
+        except ImportError:
+            self.skipTest("opencv not installed")
+        import http.client
+        import threading
+
+        from pose_service.preview import Preview, PreviewServer
+
+        now = [0.0]
+        preview = Preview(max_fps=5, clock=lambda: now[0])
+        self.assertFalse(preview.wanted())
+        server = PreviewServer(preview, 0)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/")
+            self.assertIn(b"/stream", conn.getresponse().read())
+            conn.request("GET", "/", headers={"Host": "evil.example"})
+            self.assertEqual(conn.getresponse().status, 403)
+            conn.request("GET", "/stream")
+            response = conn.getresponse()
+            self.assertIn("multipart/x-mixed-replace", response.getheader("Content-Type"))
+            for _ in range(100):
+                if preview.wanted():
+                    break
+                threading.Event().wait(0.02)
+            self.assertTrue(preview.wanted())
+            image = np.zeros((1080, 1920, 3), np.uint8)
+            preview.update(image, np.array([[800.0, 200.0, 1100.0, 1000.0]]), np.full((1, 17, 2), 900.0),
+                           np.full((1, 17), 0.9), "persons: 1")
+            self.assertFalse(preview.wanted(), "at most 5 pictures a second")
+            now[0] += 0.3
+            self.assertTrue(preview.wanted())
+            chunk = response.read(200)
+            self.assertIn(b"Content-Type: image/jpeg", chunk)
+            conn.close()
+        finally:
+            server.shutdown()
+            server.server_close()

@@ -96,7 +96,7 @@ test('completion: a safe retry ("already") does not claim the values were saved'
 
 test('count source is labelled as manual development recording', () => {
   assert.equal(CURRENT_PROGRESS_SOURCE, 'manual-development');
-  assert.equal(PROGRESS_SOURCE_LABELS[CURRENT_PROGRESS_SOURCE], 'Manually recorded — development mode');
+  assert.equal(PROGRESS_SOURCE_LABELS[CURRENT_PROGRESS_SOURCE], 'Counted by voice or touch');
 });
 
 // ------------------------------------------------------- skipping and order
