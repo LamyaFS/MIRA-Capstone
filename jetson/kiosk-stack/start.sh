@@ -38,11 +38,23 @@ if [ "${ASSISTANT_ENABLED:-false}" = true ]; then
     curl -s -m 2 -o /dev/null http://127.0.0.1:8770/ && break
     sleep 1
   done
+  "$PY" -c "import sys,wave,numpy as n; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes((n.random.default_rng(0).normal(0,300,32000)).astype(n.int16).tobytes()); w.close()" logs/warmup.wav || true
+  curl -s -m 90 -o /dev/null -F file=@logs/warmup.wav -F response_format=json http://127.0.0.1:8770/inference || true
+  if curl -s -m 2 -o /dev/null http://127.0.0.1:8770/; then
+    echo "whisper running"
+  else
+    echo "WARNING: whisper is not running - see logs/whisper.log (voice falls back to simple commands)"
+  fi
   GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 nohup "$AI/llama.cpp/build/bin/llama-server" -m "$AI/models/$LLM_MODEL" --host 127.0.0.1 --port 8769 -ngl "${LLM_GPU_LAYERS:-99}" -c "${LLM_CTX:-1024}" --parallel 1 ${LLM_EXTRA:-} > logs/llama.log 2>&1 &
   for _ in $(seq 1 90); do
     curl -sf -m 2 http://127.0.0.1:8769/health >/dev/null && break
     sleep 1
   done
+  if curl -sf -m 60 -o /dev/null -H "Content-Type: application/json" -d '{"messages":[{"role":"user","content":"hi"}],"max_tokens":1}' http://127.0.0.1:8769/v1/chat/completions; then
+    echo "llm running"
+  else
+    echo "WARNING: the llm is not running - see logs/llama.log"
+  fi
   (cd assistant-service && nohup "$PY" -B -m mira_assistant serve --config ../config/assistant.ini > ../logs/assistant.log 2>&1 &)
   VOICE_CONFIG=../config/voice.ini
 else

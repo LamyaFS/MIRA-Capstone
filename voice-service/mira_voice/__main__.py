@@ -47,7 +47,7 @@ class Listener:
                     return
                 if isinstance(result, Unsure):
                     if self.whisper is not None:
-                        self.whisper.submit(result.audio)
+                        self.whisper.submit(result.audio, result.fallback)
                     continue
                 self.deliver(result)
         finally:

@@ -17,6 +17,7 @@ MAX_UTTERANCE_S = 12
 @dataclass(frozen=True)
 class Unsure:
     audio: bytes
+    fallback: Utterance | None = None
 
 
 def is_confident(raw: str, command_confidence: float) -> bool:
@@ -84,10 +85,10 @@ class Recognizer:
         if self._command_confidence is None:
             return parse_result(raw, self._min_confidence)
         if self._whisper_all:
-            return Unsure(audio) if heard_anything(raw) else None
+            return Unsure(audio, parse_result(raw, 0.0)) if heard_anything(raw) else None
         if is_confident(raw, self._command_confidence):
             return parse_result(raw, 0.0)
-        return Unsure(audio) if heard_anything(raw) else None
+        return Unsure(audio, parse_result(raw, 0.0)) if heard_anything(raw) else None
 
     def feed(self, chunks: Iterable[bytes]) -> Iterator[Utterance | Unsure]:
         audio = bytearray()
