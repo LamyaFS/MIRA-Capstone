@@ -95,6 +95,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (body.action === RECORD_BOUT_SCORE) {
       const score = validateBoutScoreRequest(body);
       if (!score.ok) {
+        // Which check refused it (never the values), so a failed save can be diagnosed.
+        logEvent("info", correlationId, "kiosk_bout_score_refused", { code: score.code, check: score.check });
         const mapped = CODE_RESPONSES[score.code];
         return jsonResponse(mapped.status, { error: mapped.message, code: score.code, correlation_id: correlationId });
       }
@@ -106,8 +108,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
         p_set_number: r.setNumber,
         p_bout_number: r.boutNumber,
         p_scored: r.scored,
+        p_model_kind: r.modelKind,
         p_po: r.po,
         p_cf: r.cf,
+        p_ts: r.ts,
+        p_low_confidence: r.lowConfidence,
         p_model_sha256: r.modelSha256,
         p_reason: r.reason,
         p_detected_exercise: r.detectedExercise,
@@ -119,10 +124,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const result = parseRpcResult(data);
       if (!result) return errorResponse(500, GENERIC_ERROR, correlationId);
       if (!result.ok) {
+        logEvent("info", correlationId, "kiosk_bout_score_refused", { code: result.code, check: "database" });
         const mapped = CODE_RESPONSES[result.code] ?? { status: 400, message: GENERIC_ERROR };
         return jsonResponse(mapped.status, { error: mapped.message, code: result.code, correlation_id: correlationId });
       }
-      logEvent("info", correlationId, "kiosk_bout_score", { scored: r.scored, already: result.already === true });
+      logEvent("info", correlationId, "kiosk_bout_score", {
+        scored: r.scored, model: r.modelKind, low_confidence: r.lowConfidence, already: result.already === true,
+      });
       return jsonResponse(200, { ok: true, already: result.already === true, correlation_id: correlationId });
     }
 

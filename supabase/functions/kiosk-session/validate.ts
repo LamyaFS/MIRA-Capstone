@@ -101,8 +101,12 @@ export const NOT_SCORED_REASONS = [
 export const EXERCISE_CODES = ["E1", "E2", "E3", "E4", "E5"] as const;
 export const BOUT_SCORE_KEYS = [
   "action", "session_id", "sequence_number", "set_number", "bout_number", "scored",
-  "po", "cf", "model_sha256", "reason", "detected_exercise",
+  "model", "po", "cf", "ts", "low_confidence", "model_sha256", "reason", "detected_exercise",
 ] as const;
+// The scoring model of a scored bout: KIMORE (PO + CF; TS computed by the
+// database) or MIRA15 (TS only). Older kiosks send PO + CF without "model".
+export const SCORE_MODELS = ["kimore", "mira15"] as const;
+export type ScoreModel = (typeof SCORE_MODELS)[number];
 
 export interface BoutScoreRequest {
   action: typeof RECORD_BOUT_SCORE;
@@ -111,12 +115,19 @@ export interface BoutScoreRequest {
   setNumber: number;
   boutNumber: number;
   scored: boolean;
+  modelKind: ScoreModel | null;
   po: number | null;
   cf: number | null;
+  ts: number | null;
+  lowConfidence: boolean;
   modelSha256: string | null;
   reason: string | null;
   detectedExercise: string | null;
 }
+
+// Which check refused a bout score (logged by kiosk-session; never the values).
+export type BoutScoreCheck =
+  | "fields" | "model" | "po" | "cf" | "ts" | "low_confidence" | "model_sha256" | "reason" | "detected_exercise";
 
 const inRange = (v: unknown, min: number, max: number): v is number =>
   typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
@@ -125,15 +136,19 @@ const absent = (v: unknown) => v === undefined || v === null;
 
 export function validateBoutScoreRequest(
   body: Record<string, unknown>,
-): { ok: true; request: BoutScoreRequest } | { ok: false; code: "invalid_request" | "invalid_score" } {
-  if (body.action !== RECORD_BOUT_SCORE) return { ok: false, code: "invalid_request" };
+):
+  | { ok: true; request: BoutScoreRequest }
+  | { ok: false; code: "invalid_request" | "invalid_score"; check: BoutScoreCheck | null } {
+  const refuse = (code: "invalid_request" | "invalid_score", check: BoutScoreCheck | null = null) =>
+    ({ ok: false, code, check }) as const;
+  if (body.action !== RECORD_BOUT_SCORE) return refuse("invalid_request");
   if (Object.keys(body).some((key) => !(BOUT_SCORE_KEYS as readonly string[]).includes(key))) {
-    return { ok: false, code: "invalid_request" };
+    return refuse("invalid_request", "fields");
   }
-  if (typeof body.session_id !== "string" || !UUID_PATTERN.test(body.session_id)) return { ok: false, code: "invalid_request" };
+  if (typeof body.session_id !== "string" || !UUID_PATTERN.test(body.session_id)) return refuse("invalid_request");
   if (!isInt(body.sequence_number, 1, 1000) || !isInt(body.set_number, 1, 20) || !isInt(body.bout_number, 1, 20)
     || typeof body.scored !== "boolean") {
-    return { ok: false, code: "invalid_request" };
+    return refuse("invalid_request");
   }
   const base = {
     action: RECORD_BOUT_SCORE,
@@ -142,35 +157,56 @@ export function validateBoutScoreRequest(
     setNumber: body.set_number,
     boutNumber: body.bout_number,
   } as const;
+  const low = body.low_confidence;
+  if (!absent(low) && typeof low !== "boolean") return refuse("invalid_score", "low_confidence");
   if (body.scored) {
-    const sha = body.model_sha256;
-    if (!inRange(body.po, 0, 15) || !inRange(body.cf, 0, 35)
-      || typeof sha !== "string" || !/^[0-9a-f]{64}$/.test(sha)
-      || !absent(body.reason) || !absent(body.detected_exercise)) {
-      return { ok: false, code: "invalid_score" };
+    // No "model" (older kiosks) with PO and CF means KIMORE.
+    const model = absent(body.model) && !absent(body.po) && !absent(body.cf) ? "kimore" : body.model;
+    if (!(SCORE_MODELS as readonly unknown[]).includes(model)) return refuse("invalid_score", "model");
+    if (model === "kimore") {
+      if (!inRange(body.po, 0, 15)) return refuse("invalid_score", "po");
+      if (!inRange(body.cf, 0, 35)) return refuse("invalid_score", "cf");
+      if (!absent(body.ts)) return refuse("invalid_score", "ts"); // TS = PO + CF, computed by the database
+    } else {
+      if (!absent(body.po)) return refuse("invalid_score", "po");
+      if (!absent(body.cf)) return refuse("invalid_score", "cf");
+      if (!inRange(body.ts, 0, 50)) return refuse("invalid_score", "ts");
     }
+    const sha = body.model_sha256;
+    if (typeof sha !== "string" || !/^[0-9a-f]{64}$/.test(sha)) return refuse("invalid_score", "model_sha256");
+    if (!absent(body.reason)) return refuse("invalid_score", "reason");
+    if (!absent(body.detected_exercise)) return refuse("invalid_score", "detected_exercise");
+    const kimore = model === "kimore";
     return {
       ok: true,
-      request: { ...base, scored: true, po: body.po, cf: body.cf, modelSha256: sha, reason: null, detectedExercise: null },
+      request: {
+        ...base, scored: true, modelKind: model as ScoreModel,
+        po: kimore ? (body.po as number) : null, cf: kimore ? (body.cf as number) : null,
+        ts: kimore ? null : (body.ts as number), lowConfidence: low === true,
+        modelSha256: sha, reason: null, detectedExercise: null,
+      },
     };
   }
   const reason = body.reason;
-  const nothingElse = ["po", "cf", "model_sha256"].every((k) => absent(body[k]));
-  if (typeof reason !== "string" || !(NOT_SCORED_REASONS as readonly string[]).includes(reason) || !nothingElse) {
-    return { ok: false, code: "invalid_score" };
+  if (typeof reason !== "string" || !(NOT_SCORED_REASONS as readonly string[]).includes(reason)) {
+    return refuse("invalid_score", "reason");
   }
+  for (const key of ["model", "po", "cf", "ts", "model_sha256"] as const) {
+    if (!absent(body[key])) return refuse("invalid_score", key);
+  }
+  if (low === true) return refuse("invalid_score", "low_confidence"); // only a score can be low confidence
   // The detected exercise comes with "different_exercise", and only with it.
   const detected = body.detected_exercise;
   if (reason === "different_exercise"
     ? typeof detected !== "string" || !(EXERCISE_CODES as readonly string[]).includes(detected)
     : !absent(detected)) {
-    return { ok: false, code: "invalid_score" };
+    return refuse("invalid_score", "detected_exercise");
   }
   return {
     ok: true,
     request: {
-      ...base, scored: false, po: null, cf: null, modelSha256: null, reason,
-      detectedExercise: reason === "different_exercise" ? (detected as string) : null,
+      ...base, scored: false, modelKind: null, po: null, cf: null, ts: null, lowConfidence: false,
+      modelSha256: null, reason, detectedExercise: reason === "different_exercise" ? (detected as string) : null,
     },
   };
 }
