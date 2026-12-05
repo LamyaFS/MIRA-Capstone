@@ -77,8 +77,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
         except (ValueError, RequestError):
             return self._reply(400, {"code": "invalid_request"})
         result = self.server.assistant.turn(turn)
-        log.info("turn %r on %s %s -> %s", turn["text"], turn["screen"], [c["id"] for c in turn["commands"]],
-                 json.dumps(result))
+        # Never log what the patient said or the reply: only the outcome.
+        log.info("turn of %d characters on %s -> %s %s", len(turn["text"]), turn["screen"], result["kind"],
+                 result["command"] or "")
         return self._reply(200, result)
 
     do_PUT = do_DELETE = do_PATCH = lambda self: self._reply(405, {"code": "method_not_allowed"})  # noqa: E731

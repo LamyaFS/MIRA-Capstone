@@ -14,7 +14,6 @@ class ConfigError(Exception):
 class Config:
     llm_url: str = "http://127.0.0.1:8769/v1/chat/completions"
     timeout_s: float = 12.0
-    reports_file: str = ""
     listen_host: str = "127.0.0.1"
     listen_port: int = 8768
     allowed_origins: tuple[str, ...] = field(default=("http://127.0.0.1:8080", "http://127.0.0.1:5173"))
@@ -28,9 +27,6 @@ class Config:
             raise ConfigError("llm_url must be a loopback http URL")
         if not (1.0 <= self.timeout_s <= 60.0):
             raise ConfigError("timeout_s must be 1-60")
-        if self.reports_file and not (PurePosixPath(self.reports_file).is_absolute()
-                                      or PureWindowsPath(self.reports_file).is_absolute()):
-            raise ConfigError("reports_file must be an absolute path")
         for origin in self.allowed_origins:
             if not re.fullmatch(r"http://(127\.0\.0\.1|localhost):\d{2,5}", origin):
                 raise ConfigError(f"allowed origin must be a loopback http origin: {origin}")
@@ -48,7 +44,7 @@ def load_config(path: str) -> Config:
     if not parser.has_section("assistant"):
         raise ConfigError("missing [assistant] section")
     sec = parser["assistant"]
-    unknown = set(sec) - {"llm_url", "timeout_s", "reports_file", "listen_host", "listen_port", "allowed_origins"}
+    unknown = set(sec) - {"llm_url", "timeout_s", "listen_host", "listen_port", "allowed_origins"}
     if unknown:
         raise ConfigError(f"[assistant] unknown keys: {', '.join(sorted(unknown))}")
     d = Config()
@@ -57,7 +53,6 @@ def load_config(path: str) -> Config:
         return Config(
             llm_url=sec.get("llm_url", d.llm_url).strip(),
             timeout_s=float(sec.get("timeout_s", d.timeout_s)),
-            reports_file=sec.get("reports_file", d.reports_file).strip(),
             listen_host=sec.get("listen_host", d.listen_host).strip(),
             listen_port=int(sec.get("listen_port", d.listen_port)),
             allowed_origins=tuple(o.strip() for o in origins.split(",") if o.strip()) if origins else d.allowed_origins,

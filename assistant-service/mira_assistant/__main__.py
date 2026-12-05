@@ -7,7 +7,7 @@ import time
 
 from .config import ConfigError, load_config
 from .llm import Llm
-from .logic import Assistant, Reports, parse_turn
+from .logic import Assistant, parse_turn
 from .server import AssistantServer
 
 log = logging.getLogger("mira.assistant")
@@ -27,10 +27,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refusing to start: {error}", file=sys.stderr)
         return 2
     llm = Llm(config.llm_url, config.timeout_s)
-    assistant = Assistant(llm, Reports(config.reports_file))
+    assistant = Assistant(llm)
     if args.command == "ask":
         turn = parse_turn({"text": args.text or "I feel a bit tired", "screen": args.screen,
-                           "commands": [{"id": "done-five", "does": "the patient finished 5 repetitions"},
+                           "commands": [{"id": "add-one", "does": "add one repetition to the count"},
                                         {"id": "skip-exercise", "does": "skip this exercise"},
                                         {"id": "end-session", "does": "end the whole session"}]})
         start = time.monotonic()

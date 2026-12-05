@@ -18,10 +18,10 @@ FATIGUE = (r"\btired\b|\bexhaust|\bfatigue|\bworn out\b|\bweak\b|need (a )?(brea
 
 URGENT = {"chest", "breathing"}
 
-URGENT_REPLY = ("Please stop now and sit down. If you have chest pain or can't breathe, call for help right away. "
-                "I have noted this for your physiotherapist.")
+# Nothing is recorded for the therapist, so the replies never say it was "noted".
+URGENT_REPLY = "Please stop now and sit down. If you have chest pain or can't breathe, call for help right away."
 STOP_REPLY = ("Let's stop and rest. Please sit down if you need to, and tell your physiotherapist if it doesn't "
-              "go away. I have noted this for them.")
+              "go away.")
 REST_REPLY = ("Let's take a short rest. Have a sip of water, and tell your physiotherapist if you keep "
               "feeling this way.")
 

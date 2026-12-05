@@ -3,11 +3,12 @@ import json
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from mira_assistant.config import Config, ConfigError, load_config
 from mira_assistant.llm import Llm, describe
-from mira_assistant.logic import Assistant, Reports, RequestError, parse_turn
+from mira_assistant.logic import Assistant, RequestError, parse_turn
 from mira_assistant.safety import REST_REPLY, fatigue, red_flag, safe_reply
 from mira_assistant.server import AssistantServer
 
@@ -57,44 +58,42 @@ class Safety(unittest.TestCase):
 
 
 class Turns(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.path = str(Path(self.tmp.name) / "reports.jsonl")
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def rows(self):
-        return [json.loads(line) for line in Path(self.path).read_text().splitlines()]
-
-    def test_red_flag_never_reaches_the_llm_and_is_reported(self):
+    def test_red_flag_never_reaches_the_llm(self):
         llm = FakeLlm()
-        out = Assistant(llm, Reports(self.path)).turn(turn("my knee really hurts"))
+        out = Assistant(llm).turn(turn("my knee really hurts"))
         self.assertEqual((out["kind"], out["pause"], out["report"]), ("safety", True, "pain"))
         self.assertIn("physiotherapist", out["reply"])
         self.assertEqual(llm.calls, [])
-        row = self.rows()[0]
-        self.assertEqual((row["category"], row["said"], row["exercise"], row["set"]),
-                         ("pain", "my knee really hurts", "Squat", 1))
+
+    def test_replies_never_claim_something_was_noted(self):
+        for text in ("my knee really hurts", "my chest feels tight", "I feel dizzy", "I'm really tired"):
+            reply = Assistant(FakeLlm()).turn(turn(text))["reply"]
+            self.assertNotIn("noted", reply.lower(), text)
+
+    def test_nothing_is_written_to_disk(self):
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch("builtins.open") as opened:
+            Assistant(FakeLlm()).turn(turn("my knee really hurts"))
+            Assistant(FakeLlm()).turn(turn("I'm thirsty"))
+            opened.assert_not_called()
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_chest_pain_is_urgent(self):
-        out = Assistant(FakeLlm(), Reports(self.path)).turn(turn("my chest feels tight"))
+        out = Assistant(FakeLlm()).turn(turn("my chest feels tight"))
         self.assertIn("call for help", out["reply"])
 
     def test_tired_rests_at_once_with_the_fixed_reply(self):
         llm = FakeLlm(("none", "Take a painkiller."))
         for text in ("I'm really tired", "I'm thirsty"):
-            out = Assistant(llm, Reports(self.path)).turn(turn(text))
+            out = Assistant(llm).turn(turn(text))
             self.assertEqual((out["kind"], out["pause"], out["report"], out["reply"]), ("rest", True, "fatigue", REST_REPLY))
         self.assertEqual(llm.calls, [])
-        self.assertEqual([r["category"] for r in self.rows()], ["fatigue", "fatigue"])
 
     def test_command_or_reply_from_the_llm(self):
-        out = Assistant(FakeLlm(("done-five", "")), Reports("")).turn(turn("that's my five"))
-        self.assertEqual((out["kind"], out["command"], out["pause"]), ("command", "done-five", False))
-        out = Assistant(FakeLlm(("none", "You have 5 left in this set.")), Reports("")).turn(turn("how many left"))
+        out = Assistant(FakeLlm(("add-one", ""))).turn(turn("add one please"))
+        self.assertEqual((out["kind"], out["command"], out["pause"]), ("command", "add-one", False))
+        out = Assistant(FakeLlm(("none", "You have 5 left in this set."))).turn(turn("how many left"))
         self.assertEqual((out["kind"], out["reply"]), ("reply", "You have 5 left in this set."))
-        out = Assistant(FakeLlm(None), Reports("")).turn(turn("blah"))
+        out = Assistant(FakeLlm(None)).turn(turn("blah"))
         self.assertEqual(out["kind"], "none")
 
     def test_requests_are_validated(self):
@@ -156,9 +155,12 @@ class ConfigTests(unittest.TestCase):
     def test_load_and_refuse(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "a.ini"
-            path.write_text("[assistant]\nreports_file = /home/jetson/r.jsonl\ntimeout_s = 8\n", encoding="utf-8")
+            path.write_text("[assistant]\ntimeout_s = 8\n", encoding="utf-8")
             config = load_config(str(path))
-            self.assertEqual((config.reports_file, config.timeout_s, config.listen_port), ("/home/jetson/r.jsonl", 8.0, 8768))
+            self.assertEqual((config.timeout_s, config.listen_port), (8.0, 8768))
+            path.write_text("[assistant]\nreports_file = /home/jetson/r.jsonl\n", encoding="utf-8")
+            with self.assertRaises(ConfigError):  # the reports file is gone
+                load_config(str(path))
             path.write_text("[assistant]\nllm_url = http://10.0.0.2:8769/v1/chat/completions\n", encoding="utf-8")
             with self.assertRaises(ConfigError):
                 load_config(str(path))
@@ -170,7 +172,7 @@ class ConfigTests(unittest.TestCase):
 class Server(unittest.TestCase):
     def setUp(self):
         self.llm = FakeLlm(("none", "Hello there!"))
-        self.server = AssistantServer(Config(), Assistant(self.llm, Reports("")), lambda: {"ok": True}, port=0)
+        self.server = AssistantServer(Config(), Assistant(self.llm), lambda: {"ok": True}, port=0)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -215,9 +217,9 @@ class Guards(unittest.TestCase):
         from mira_assistant.logic import NOT_CAUGHT
         for said, reply in (("Okay. Now...", "Okay. Now..."), ("It doesn't take time to listen. Meow.",
                                                                 "It doesn't take time to listen. Meow.")):
-            out = Assistant(FakeLlm(("none", reply)), Reports("")).turn(turn(said))
+            out = Assistant(FakeLlm(("none", reply))).turn(turn(said))
             self.assertEqual(out["reply"], NOT_CAUGHT)
-        out = Assistant(FakeLlm(("none", "I'm MIRA, your physiotherapy assistant.")), Reports("")).turn(turn("who are you"))
+        out = Assistant(FakeLlm(("none", "I'm MIRA, your physiotherapy assistant."))).turn(turn("who are you"))
         self.assertEqual(out["reply"], "I'm MIRA, your physiotherapy assistant.")
 
     def test_screen_status_reaches_the_prompt_with_examples(self):
