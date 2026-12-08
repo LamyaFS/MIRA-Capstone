@@ -245,11 +245,11 @@ class Promises(unittest.TestCase):
         idle = {"text": "x", "screen": "robot idle screen", "status": "Today's session is complete."}
         for reply in ("Okay, I'll start the session.", "Okay, I'm ready to start.", "Okay, I'll stop now.",
                       "Take your time. Just say start when you are ready."):
-            out = Assistant(FakeLlm(("none", reply)), Reports("")).turn(parse_turn({**idle, "text": "can we start"}))
+            out = Assistant(FakeLlm(("none", reply))).turn(parse_turn({**idle, "text": "can we start"}))
             self.assertEqual(out["reply"], "Today's session is complete.", reply)
-        out = Assistant(FakeLlm(("none", "I'll start now.")), Reports("")).turn(parse_turn({"text": "start"}))
+        out = Assistant(FakeLlm(("none", "I'll start now."))).turn(parse_turn({"text": "start"}))
         self.assertEqual(out["reply"], CANNOT)
-        out = Assistant(FakeLlm(("none", "You're welcome.")), Reports("")).turn(parse_turn({**idle, "text": "thank you"}))
+        out = Assistant(FakeLlm(("none", "You're welcome."))).turn(parse_turn({**idle, "text": "thank you"}))
         self.assertEqual(out["reply"], "You're welcome.")
-        out = Assistant(FakeLlm(("none", "Okay, I'll start when you say so.")), Reports("")).turn(turn("hmm"))
+        out = Assistant(FakeLlm(("none", "Okay, I'll start when you say so."))).turn(turn("hmm"))
         self.assertEqual(out["reply"], "Okay, I'll start when you say so.")
