@@ -34,6 +34,7 @@ class Config:
     # Set when the mirror check reports "x_direction".
     flip_x: bool = False
     mirror_hold_seconds: float = 1.0
+    joint_visibility: bool = True
     camera: CameraSettings = field(default_factory=CameraSettings)  # [camera], kinect_yolo only
     reps: dict[str, RepRule] = field(default_factory=lambda: dict(DEFAULT_RULES))  # [reps.E1] ... [reps.E5]
     scoring: ScoringSettings = field(default_factory=ScoringSettings)  # [scoring]
@@ -273,6 +274,8 @@ def load_config(path: str) -> Config:
             min_joint_fraction=float(section.get("min_joint_fraction", d.min_joint_fraction)),
             flip_x=parser.getboolean("service", "flip_x", fallback=d.flip_x) if parser.has_section("service") else d.flip_x,
             mirror_hold_seconds=float(section.get("mirror_hold_seconds", d.mirror_hold_seconds)),
+            joint_visibility=(parser.getboolean("service", "joint_visibility", fallback=d.joint_visibility)
+                              if parser.has_section("service") else d.joint_visibility),
             camera=_camera(parser),
             reps=_reps(parser),
             scoring=_scoring(parser),

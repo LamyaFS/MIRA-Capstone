@@ -185,8 +185,9 @@ class BoutAnalyzer:
     def _check(self, code: str, seq: np.ndarray) -> dict:
         if self.activity is None:
             return dict(NO_CHECK)
-        probs = self.activity(seq)
-        top = int(np.argmax(probs))
+        probs = np.asarray(self.activity(seq), dtype=float)
+        order = np.argsort(probs)[::-1]
+        top = int(order[0])
         confidence = round(float(probs[top]), 3)
         detected = EXERCISES[top]
         if detected == code:
@@ -195,7 +196,9 @@ class BoutAnalyzer:
             result = "different_exercise"
         else:
             result = "uncertain"
-        return {"result": result, "detected": detected, "confidence": confidence}
+        return {"result": result, "detected": detected, "confidence": confidence,
+                "expectedConfidence": round(float(probs[EXERCISES.index(code)]), 3),
+                "margin": round(float(probs[top] - probs[int(order[1])]), 3)}
 
     def check(self, code: str, t_from: float, t_to: float) -> dict:
         """The exercise check only (the kiosk's stall check)."""

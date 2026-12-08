@@ -60,7 +60,8 @@ class Bout(unittest.TestCase):
         buffer, a, b = run_squats(5)
         s, models = analyzer(buffer)
         result = s.bout("E5", a, b)
-        self.assertEqual(result["check"], {"result": "match", "detected": "E5", "confidence": 0.97})
+        self.assertEqual(result["check"], {"result": "match", "detected": "E5", "confidence": 0.97,
+                                           "expectedConfidence": 0.97, "margin": 0.97})
         self.assertTrue(result["scored"])
         self.assertEqual((result["po"], result["cf"], result["ts"]), (1.0, 2.0, 3.0))
         self.assertEqual(result["modelSha256"], DEFAULT_SHA256["E5"])
@@ -82,7 +83,8 @@ class Bout(unittest.TestCase):
         s, models = analyzer(buffer, activity=ARM_LIFT)
         result = s.bout("E5", a, b)
         self.assertEqual((result["scored"], result["reason"]), (False, "different_exercise"))
-        self.assertEqual(result["check"], {"result": "different_exercise", "detected": "E1", "confidence": 0.95})
+        self.assertEqual(result["check"], {"result": "different_exercise", "detected": "E1", "confidence": 0.95,
+                                           "expectedConfidence": 0.02, "margin": 0.93})
         self.assertEqual(models.calls, [], "never scored")
 
     def test_not_sure_is_still_scored(self):
@@ -125,7 +127,8 @@ class Check(unittest.TestCase):
         buffer, a, b = run_squats(5)
         s, models = analyzer(buffer, activity=ARM_LIFT)
         self.assertEqual(s.check("E5", a, a + 12.0),
-                         {"v": 2, "exercise": "E5", "result": "different_exercise", "detected": "E1", "confidence": 0.95})
+                         {"v": 2, "exercise": "E5", "result": "different_exercise", "detected": "E1", "confidence": 0.95,
+                          "expectedConfidence": 0.02, "margin": 0.93})
         self.assertEqual(models.calls, [])
         self.assertEqual(analyzer(buffer)[0].check("E5", a, b)["result"], "match")
 

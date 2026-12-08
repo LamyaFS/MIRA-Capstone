@@ -39,6 +39,7 @@ class LatestMessage:
         self._lock = threading.Lock()
         self._message: dict | None = None
         self._reps: dict | None = None
+        self._visibility: dict | None = None
 
     def set(self, message: dict) -> None:
         with self._lock:
@@ -48,11 +49,16 @@ class LatestMessage:
         with self._lock:
             self._reps = reps
 
+    def set_visibility(self, visibility: dict | None) -> None:
+        with self._lock:
+            self._visibility = visibility
+
     def get(self) -> dict | None:
         with self._lock:
             if self._message is None:
                 return None
-            return {**self._message, "reps": self._reps} if self._reps is not None else self._message
+            message = {**self._message, "reps": self._reps} if self._reps is not None else self._message
+            return {**message, "jointVisibility": self._visibility} if self._visibility is not None else message
 
 
 class FeedServer(ThreadingHTTPServer):

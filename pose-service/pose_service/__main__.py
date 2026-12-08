@@ -22,6 +22,7 @@ from .model import ModelError, load_model
 from .server import FeedServer, LatestMessage
 from .service import Pipeline
 from .sources import NullSource, PoseSource, SyntheticSource
+from .visibility import VisibilityTracker
 from .window import WindowBuffer
 
 log = logging.getLogger("mira.pose")
@@ -88,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
                             mira15=mira15)
     server = FeedServer(config, latest, health, analyzer=analyzer)
     pipeline = Pipeline(source, buffer, Predictor(model, config.window_seconds, config.flip_x), latest, mirror,
-                        on_error, reps, frames)
+                        on_error, reps, frames,
+                        VisibilityTracker() if config.joint_visibility else None)
     pipeline.start()
     log.info("prediction feed on %s:%d (source %s)", config.listen_host, config.listen_port, source.name)
     log.warning(mirror.describe())  # the kiosk ignores predictions until this passes
