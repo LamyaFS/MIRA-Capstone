@@ -13,6 +13,13 @@ export interface MonitorConfig {
   spokenCount: boolean; // say "one, two, three..." for camera-counted repetitions
   bouts: boolean; // exercise check + AI score per bout of 5 repetitions (VITE_MIRA_BOUTS_ENABLED)
   debug: boolean; // TESTING ONLY: on-screen overlay with the live predictions (any build)
+  jointVisibility: boolean;
+  setVerification: boolean;
+  verifyAcceptConfidence: number;
+  verifyHighConfidence: number;
+  verifyMinMargin: number;
+  verifyExtraAttempts: number;
+  verifyTimeoutMs: number;
   feedUrl: string;
   minConfidence: number;
   mismatchMs: number;
@@ -32,6 +39,13 @@ export interface MonitorEnv {
   spokenCount?: string;
   bouts?: string;
   debug?: string;
+  jointVisibility?: string;
+  setVerification?: string;
+  verifyAcceptConfidence?: string;
+  verifyHighConfidence?: string;
+  verifyMinMargin?: string;
+  verifyExtraAttempts?: string;
+  verifyTimeoutSeconds?: string;
   url?: string;
   minConfidence?: string;
   mismatchSeconds?: string;
@@ -59,6 +73,13 @@ export function readMonitorConfig(env: MonitorEnv): MonitorConfig {
     spokenCount: env.repCounting === 'true' && env.spokenCount === 'true',
     bouts: env.bouts === 'true',
     debug: env.debug === 'true',
+    jointVisibility: env.jointVisibility === 'true',
+    setVerification: env.bouts === 'true' && env.setVerification === 'true',
+    verifyAcceptConfidence: num(env.verifyAcceptConfidence, 0.7, 0.2, 1),
+    verifyHighConfidence: num(env.verifyHighConfidence, 0.9, 0.5, 1),
+    verifyMinMargin: num(env.verifyMinMargin, 0.15, 0, 1),
+    verifyExtraAttempts: Math.round(num(env.verifyExtraAttempts, 1, 0, 3)),
+    verifyTimeoutMs: num(env.verifyTimeoutSeconds, 20, 5, 120) * 1000,
     feedUrl: env.url && isLoopbackUrl(env.url) ? env.url.replace(/\/+$/, '') : DEFAULT_FEED_URL,
     // 0.95: from the KIMORE window evaluation (fewest false reminders).
     minConfidence: num(env.minConfidence, 0.95, 0.2, 1),

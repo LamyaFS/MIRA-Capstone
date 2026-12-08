@@ -2,6 +2,8 @@
 // Anything unexpected is treated as "no reliable prediction"; the kiosk never
 // reads or keeps coordinates (the feed does not send any).
 
+import { parseJointVisibility, type JointVisibility } from './jointVisibility.ts';
+
 export const EXERCISE_CODES = ['E1', 'E2', 'E3', 'E4', 'E5'] as const;
 
 export type MirrorCheck = 'pending' | 'passed' | 'failed';
@@ -37,6 +39,7 @@ export interface Prediction {
   motion: number; // torso lengths per second (how much the person moves)
   mirrorCheck: MirrorCheck; // predictions are acted on only once "passed"
   reps: RepsSnapshot | null; // null: the service sends no counters (older version) or they are invalid
+  jointVisibility: JointVisibility | null;
 }
 
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -109,5 +112,6 @@ export function parsePrediction(value: unknown): Prediction | null {
     // Anything but an explicit "passed" (or "failed") is still pending.
     mirrorCheck: record.mirrorCheck === 'passed' || record.mirrorCheck === 'failed' ? record.mirrorCheck : 'pending',
     reps: record.reps === undefined ? null : parseReps(record.reps),
+    jointVisibility: parseJointVisibility(record.jointVisibility),
   };
 }

@@ -227,8 +227,10 @@ test('live exercise screen: no exercise time limit; the only timer is the prescr
   // Two intervals: the rest countdown (helpers from restBetweenSets) and, only
   // with bouts on, the warning hold / stall check. Neither ends anything.
   assert.equal(execute.match(/setInterval/g)?.length, 2);
-  assert.doesNotMatch(execute, /setTimeout|remaining/i);
-  assert.match(execute, /if \(!rest\) return;\s*const timer = window\.setInterval/);
+  assert.doesNotMatch(execute, /remaining/i);
+  assert.equal(execute.match(/setTimeout/g)?.length, 1);
+  assert.match(execute, /timer = window\.setTimeout\(\(\) => resolve\(true\), boutConfig\.verifyTimeoutMs\);/);
+  assert.match(execute, /if \(!rest \|\| rest\.endsAtMs === null\) return;\s*const endsAtMs = rest\.endsAtMs;\s*const timer = window\.setInterval/);
   assert.match(execute, /if \(!boutsOn\) return;\s*const timer = window\.setInterval/);
   const boutTimer = execute.slice(execute.indexOf('if (holdExpired('), execute.indexOf('const restLeft'));
   assert.doesNotMatch(boutTimer, /dispatch\(|onComplete|onSkip|onEnd|setRest/, 'the bout timer never changes the exercise');

@@ -28,6 +28,8 @@ export interface ExerciseCheck {
   result: CheckResult;
   detected: ExerciseCode | null; // the activity model's top exercise
   confidence: number | null; // its probability, 0-1
+  expectedConfidence?: number | null;
+  margin?: number | null;
 }
 
 export type BoutResult = { check: ExerciseCheck } & (
@@ -52,7 +54,10 @@ export function parseCheck(value: unknown): ExerciseCheck {
   const r = value as Record<string, unknown>;
   if (!(CHECK_RESULTS as readonly unknown[]).includes(r.result) || r.result === 'unavailable') return NO_CHECK;
   if (!isCode(r.detected) || !isNum(r.confidence, 0, 1)) return NO_CHECK;
-  return { result: r.result as CheckResult, detected: r.detected, confidence: r.confidence };
+  const check: ExerciseCheck = { result: r.result as CheckResult, detected: r.detected, confidence: r.confidence };
+  if (isNum(r.expectedConfidence, 0, 1)) check.expectedConfidence = r.expectedConfidence;
+  if (isNum(r.margin, 0, 1)) check.margin = r.margin;
+  return check;
 }
 
 // Strict: anything unexpected is "unavailable". "Different exercise" must agree

@@ -136,7 +136,7 @@ test('wiring: no polling when off; corrections are never spoken; the source is n
   // ONE controller speaks: after a camera count (numbers gated by spokenRef), the
   // set-complete prompt, after Complete Set (rest / next set) and at the rest's end.
   assert.equal(screens.match(/new SpokenGuidanceController\(/g)?.length, 1, 'one controller for all live cues');
-  assert.equal(screens.match(/cues\.speak\(/g)?.length, 6);
+  assert.equal(screens.match(/cues\.speak\(/g)?.length, 8);
   assert.match(screens, /const said = repetitionCues\(next, spokenRef\.current\);/);
   // In handleEvent, before the set_complete branch, the only speech is a HELD
   // wrong-exercise warning released by a + tap: corrections themselves are silent.

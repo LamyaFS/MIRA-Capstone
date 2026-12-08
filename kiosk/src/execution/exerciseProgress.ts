@@ -13,7 +13,8 @@
 export type ProgressEvent =
   | { type: 'repetition' } // one repetition performed in the current set
   | { type: 'repetition_undo' } // correction: remove one repetition from the current set
-  | { type: 'set_complete' }; // current set finished
+  | { type: 'set_complete' } // current set finished
+  | { type: 'set_retry' };
 
 export interface ExerciseProgress {
   prescribedSets: number;
@@ -45,6 +46,9 @@ export function progressReducer(state: ExerciseProgress, event: ProgressEvent): 
     case 'repetition_undo':
       if (state.repetitionsInSet === 0) return state; // never below zero
       return { ...state, repetitionsInSet: state.repetitionsInSet - 1, totalRepetitions: state.totalRepetitions - 1 };
+    case 'set_retry':
+      if (state.repetitionsInSet === 0) return state;
+      return { ...state, repetitionsInSet: 0, totalRepetitions: state.totalRepetitions - state.repetitionsInSet };
     case 'set_complete':
       if (!setTargetReached(state)) return state;
       return { ...state, setsCompleted: state.setsCompleted + 1, currentSet: state.currentSet + 1, repetitionsInSet: 0 };

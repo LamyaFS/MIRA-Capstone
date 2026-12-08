@@ -21,7 +21,7 @@ const window = (seq: number, code: string, confidence = 0.97, extra: Partial<Pre
   const rest = (1 - confidence) / 4;
   const probs = ['E1', 'E2', 'E3', 'E4', 'E5'].map((c) => (c === code ? confidence : rest));
   return {
-    seq, windowSeconds: 4, probs, visible: true, persons: 1, minJointFraction: 1, motion: 0.5, mirrorCheck: 'passed', reps: null, ...extra,
+    seq, windowSeconds: 4, probs, visible: true, persons: 1, minJointFraction: 1, motion: 0.5, mirrorCheck: 'passed', reps: null, jointVisibility: null, ...extra,
   };
 };
 
@@ -80,7 +80,7 @@ test('contract v1 is parsed strictly; probabilities may be null when not visible
   };
   assert.deepEqual(parsePrediction(message), {
     seq: 7, windowSeconds: 3, probs: [0.1, 0.1, 0.6, 0.1, 0.1], visible: true, persons: 1, minJointFraction: 0.9,
-    motion: 0.3, mirrorCheck: 'passed', reps: null,
+    motion: 0.3, mirrorCheck: 'passed', reps: null, jointVisibility: null,
   });
   // Missing / unknown mirrorCheck = pending; missing motion = 0 (gated as not moving).
   const { mirrorCheck: _m, motion: _o, ...older } = message;
@@ -292,7 +292,7 @@ test('wiring: live exercise screen only; flag off means nothing runs', () => {
   const screens = source('../components/ExerciseScreens.tsx');
   assert.equal(screens.match(/useActivityMonitor\(/g)?.length, 1, 'only the live exercise screen');
   // Paused during the rest between sets.
-  assert.match(screens, /useActivityMonitor\(exercise, \{ paused: resting, gate \}\)/);
+  assert.match(screens, /useActivityMonitor\(exercise, \{ paused: resting \|\| verify !== null, gate \}\)/);
   assert.match(source('useActivityMonitor.ts'), /if \(pausedRef\.current\) \{\s*stateRef\.current = pauseMonitor\(stateRef\.current\);/);
   assert.match(source('useActivityMonitor.ts'), /if \(prediction && !pausedRef\.current\)/);
   assert.match(source('useActivityMonitor.ts'), /if \(paused\) speech\.stop\(\);/);

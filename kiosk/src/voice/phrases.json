@@ -22,6 +22,9 @@
     "finish": ["finish", "close", "thank you", "thanks", "finish session", "all done", "goodbye"],
     "yes": ["yes", "yeah", "yes please", "sure", "confirm", "yes i am", "yes i'm sure", "i'm sure", "of course", "okay", "ok"],
     "no": ["no", "nope", "no thanks", "no thank you", "don't", "not now", "keep going", "go back", "cancel", "never mind"],
-    "resume": ["continue", "let's continue", "i'm okay", "i'm ok", "i'm fine", "i feel better", "i'm ready", "ready", "keep going", "resume", "i'm good"]
+    "resume": ["continue", "let's continue", "i'm okay", "i'm ok", "i'm fine", "i feel better", "i'm ready", "ready", "keep going", "resume", "i'm good"],
+    "repeat-set": ["repeat set", "repeat the set", "try again", "try the set again", "repeat", "do it again", "again"],
+    "watch-demo": ["watch demonstration", "watch the demonstration", "show demonstration", "show the demonstration", "show me", "watch video", "show the video", "play video"],
+    "continue-unverified": ["continue without score", "continue without a score", "continue", "move on", "keep going", "skip"]
   }
 }

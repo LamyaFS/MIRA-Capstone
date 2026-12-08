@@ -29,15 +29,16 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { Countdown } from './Countdown';
 import { ExerciseImage } from './ExerciseImage';
 import { ExerciseResultScreen } from './ExerciseResultScreen';
-import { ExecuteScreen, PrepareScreen } from './ExerciseScreens';
+import { ExecuteScreen, PrepareScreen, type SetDecision } from './ExerciseScreens';
+import type { SetVerification } from '../monitoring/setVerification';
 import { Icon } from './Icon';
 import { SessionSummary } from './SessionSummary';
 
-const BEFORE_YOU_START = [
-  'Make sure you have enough space to move safely.',
-  'Follow the instructions carefully.',
-  'Work at a comfortable pace.',
-];
+function shortDose(exercise: KioskSessionExercise): string {
+  const sets = `${exercise.prescribedSets} ${exercise.prescribedSets === 1 ? 'set' : 'sets'}`;
+  const base = `${sets} × ${exercise.prescribedRepetitions} reps`;
+  return exercise.prescribedRestSeconds > 0 ? `${base} · ${exercise.prescribedRestSeconds} s rest` : base;
+}
 
 type Phase =
   | { kind: 'overview' }
@@ -59,9 +60,10 @@ interface Props {
   // Tells the app whether the admin gear may be shown (hidden during the
   // countdown and the live exercise).
   onAdminAllowedChange?: (allowed: boolean) => void;
+  onSessionComplete?: (sessionId: string) => void;
 }
 
-export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props) {
+export function SessionRunner({ session, onClosed, onAdminAllowedChange, onSessionComplete }: Props) {
   const [exercises, setExercises] = useState(session.exercises);
   const [phase, setPhase] = useState<Phase>({ kind: 'overview' });
   const [busy, setBusy] = useState(false);
@@ -83,6 +85,10 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
   const boutsEnabled = boutConfig.bouts;
   const [lastBout, setLastBout] = useState<{ bout: Bout; result: BoutResult; save?: BoutSaveOutcome | 'saving' } | null>(null); // debug overlay only
   const [boutScores, setBoutScores] = useState<Record<number, ScoredBout[]>>({});
+  const [, setSetChecks] = useState<Record<number, { verification: SetVerification; decision: SetDecision }[]>>({});
+  const saveSetCheck = (exercise: KioskSessionExercise, verification: SetVerification, decision: SetDecision) => {
+    setSetChecks((known) => ({ ...known, [exercise.sequenceNumber]: [...(known[exercise.sequenceNumber] ?? []), { verification, decision }] }));
+  };
   const saveBout = (exercise: KioskSessionExercise, bout: Bout, result: BoutResult) => {
     const sessionId = session.sessionId;
     setLastBout({ bout, result, save: 'saving' });
@@ -138,6 +144,11 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
     onAdminAllowedChange?.(gone || adminAllowedDuring(phase.kind));
     return () => onAdminAllowedChange?.(true);
   }, [phase.kind, gone, onAdminAllowedChange]);
+
+  const sessionComplete = phase.kind === 'complete';
+  useEffect(() => {
+    if (sessionComplete) onSessionComplete?.(session.sessionId);
+  }, [sessionComplete, onSessionComplete, session.sessionId]);
 
   const startExercise = useCallback(() => setPhase({ kind: 'exercise' }), []);
   const cancelCountdown = useCallback(() => setPhase({ kind: 'prepare' }), []);
@@ -282,6 +293,7 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
         error={error}
         onComplete={(values, source) => void complete(values, source)}
         onBoutResult={boutsEnabled ? (bout, result) => saveBout(current, bout, result) : undefined}
+        onSetVerification={boutConfig.setVerification ? (verification, decision) => saveSetCheck(current, verification, decision) : undefined}
         scores={boutScores[current.sequenceNumber] ?? []}
         lastBout={lastBout}
         {...secondary}
@@ -303,19 +315,25 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
     const started = exercises.some((item) => item.status !== 'pending');
     const sessionDate = session.startedAt ? new Date(session.startedAt) : openedAt;
     const info = [
-      { icon: 'user' as const, label: 'Patient', value: session.patientDisplayName },
-      { icon: 'calendar' as const, label: 'Session Date', value: formatLongDate(sessionDate) },
-      { icon: 'dumbbell' as const, label: 'Total Exercises', value: String(total) },
+      { icon: 'user' as const, label: 'Patient', value: `${started ? 'Welcome back' : 'Welcome'}, ${session.patientDisplayName}` },
+      { icon: 'calendar' as const, label: 'Session date', value: formatLongDate(sessionDate) },
+      { icon: 'dumbbell' as const, label: 'Exercises', value: `${total} ${total === 1 ? 'exercise' : 'exercises'}` },
     ];
     screen = (
       <main className="screen plan">
         <div className="plan-main">
           <h1 className="display">Ready for Your Session?</h1>
-          <p className="plan-welcome">
-            {started ? 'Welcome back' : 'Welcome'}, {session.patientDisplayName}
-          </p>
-          <p className="lead">Here are your prescribed exercises for this session.</p>
-          <ol className="plan-list">
+          <ul className="plan-info" aria-label="Session information">
+            {info.map((row) => (
+              <li key={row.label} className="plan-info-item">
+                <span className="icon-circle icon-circle-sm" aria-hidden>
+                  <Icon name={row.icon} />
+                </span>
+                {row.value}
+              </li>
+            ))}
+          </ul>
+          <ol className={`plan-list${exercises.length > 3 ? ' plan-list-two' : ''}`}>
             {exercises.map((exercise) => {
               const isCurrent = exercise === current;
               const body = (
@@ -326,7 +344,8 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
                   <ExerciseImage code={exercise.code} className="plan-thumb" />
                   <span className="plan-text">
                     <span className="plan-name">{exerciseTitle(exercise)}</span>
-                    <span className="plan-dose">{dose(exercise)}</span>
+                    <span className="plan-dose plan-dose-full">{dose(exercise)}</span>
+                    <span className="plan-dose plan-dose-short">{shortDose(exercise)}</span>
                   </span>
                   {isOpen(exercise) ? (
                     isCurrent ? (
@@ -359,46 +378,6 @@ export function SessionRunner({ session, onClosed, onAdminAllowedChange }: Props
             })}
           </ol>
         </div>
-
-        <aside className="plan-aside">
-          <section className="card info-card" aria-labelledby="info-title">
-            <h2 id="info-title" className="card-heading card-heading-icon">
-              <span className="icon-circle icon-circle-lg">
-                <Icon name="clipboard" />
-              </span>
-              Session Information
-            </h2>
-            <dl className="info-rows">
-              {info.map((row) => (
-                <div key={row.label} className="info-row">
-                  <span className="icon-circle icon-circle-sm">
-                    <Icon name={row.icon} />
-                  </span>
-                  <dt>{row.label}</dt>
-                  <dd>{row.value}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-          <section className="card card-soft" aria-labelledby="before-title">
-            <h2 id="before-title" className="card-heading card-heading-icon">
-              <span className="icon-circle icon-circle-lg">
-                <Icon name="heartPulse" />
-              </span>
-              Before You Start
-            </h2>
-            <ul className="checklist">
-              {BEFORE_YOU_START.map((item) => (
-                <li key={item}>
-                  <span className="check-dot">
-                    <Icon name="check" />
-                  </span>
-                  {item}
-                </li>
-              ))}
-            </ul>
-          </section>
-        </aside>
 
         <footer className="action-bar">
           {error ? (

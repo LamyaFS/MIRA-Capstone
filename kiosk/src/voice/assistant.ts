@@ -63,6 +63,9 @@ export const COMMAND_HELP: Record<VoiceCommandId, string> = {
   yes: 'answer yes to the question on screen',
   no: 'answer no to the question on screen',
   resume: 'the patient feels fine and wants to continue after resting',
+  'repeat-set': 'repeat this set (a new attempt)',
+  'watch-demo': 'watch the demonstration video again',
+  'continue-unverified': 'continue without a score for this set',
 };
 
 export function buildTurn(text: string, context: AssistantContext | null, commands: readonly VoiceCommandId[]) {

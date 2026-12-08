@@ -21,6 +21,7 @@ import { SET_COMPLETE_TEXT } from '../monitoring/cameraReps';
 import { analyzeBout, checkExercise, type BoutResult, type ExerciseCheck } from '../monitoring/boutAnalysis';
 import type { BoutSaveOutcome } from '../monitoring/boutSave';
 import {
+  boutsPerSet,
   boutWarningText,
   holdExpired,
   observeRepetitions,
@@ -33,6 +34,18 @@ import {
   type HeldWarning,
 } from '../monitoring/bouts';
 import { monitorConfig } from '../monitoring/env';
+import { LIVE_HINT_MS, PREPARE_HINT_MS } from '../monitoring/jointVisibility';
+import {
+  acceptedBouts,
+  newAttemptId,
+  REPEAT_PREPARE_TEXT,
+  verificationSpeech,
+  verifySet,
+  type AnalysedBout,
+  type SetVerification,
+} from '../monitoring/setVerification';
+import { EXERCISE_CODES, type ExerciseCode } from '../monitoring/types';
+import { useJointVisibility } from '../monitoring/useJointVisibility';
 import { useActivityMonitor } from '../monitoring/useActivityMonitor';
 import { useCameraReps } from '../monitoring/useCameraReps';
 import type { KioskSessionExercise } from '../types';
@@ -47,9 +60,11 @@ import { Icon } from './Icon';
 import { MonitorDebugOverlay } from './MonitorDebugOverlay';
 import { MonitorDevPanel } from './MonitorDevPanel';
 import { MonitorNotice } from './MonitorNotice';
-import type { ScoredBout } from '../execution/aiScores';
+import { EXERCISE_LABELS, type ScoredBout } from '../execution/aiScores';
 import { AiScoreCard, MovementQualityCard, SourceTag, Tally } from './ProgressParts';
+import { CheckingPanel, DecisionPanel, DemoPanel } from './SetVerificationPanel';
 import { SpokenGuidance } from './SpokenGuidance';
+import { VisibilityPanel } from './VisibilityFigure';
 
 interface Position {
   index: number; // 1-based position in the session
@@ -113,6 +128,7 @@ export function PrepareScreen({ exercise, index, total, busy, error, onBegin, on
     { id: 'stop-audio', run: speech.stop, enabled: speech.speaking },
   ]);
   useAssistantContext({ screen: 'exercise instructions', exercise: exerciseTitle(exercise) });
+  const vis = useJointVisibility(true, PREPARE_HINT_MS);
   return (
     <main className="screen prep">
       <header className="prep-head">
@@ -130,8 +146,16 @@ export function PrepareScreen({ exercise, index, total, busy, error, onBegin, on
       </header>
 
       <section className="prep-media" aria-label="Demonstration">
-        {/* Keyed by code: each exercise starts with fresh playback state. */}
-        <ExerciseVideo key={exercise.code} code={exercise.code} name={exerciseTitle(exercise)} />
+        <div className="prep-media-row">
+          <div>
+            <ExerciseVideo key={exercise.code} code={exercise.code} name={exerciseTitle(exercise)} />
+          </div>
+          {vis.visibility ? (
+            <div className="card prep-vis">
+              <VisibilityPanel visibility={vis.visibility} hint={vis.hint} ready={vis.ready} size="large" />
+            </div>
+          ) : null}
+        </div>
       </section>
 
       <section className="card prep-info" aria-label={`${exerciseTitle(exercise)}: ${dose(exercise)}`}>
@@ -255,12 +279,29 @@ function DevProgressControls({
   );
 }
 
+export type SetDecision = 'accepted' | 'repeat' | 'continue' | 'cancelled';
+
+interface Attempt {
+  id: string;
+  setNumber: number;
+  attemptNumber: number;
+  analysed: AnalysedBout[];
+  closed: boolean;
+}
+
+type VerifyView =
+  | { stage: 'checking' }
+  | { stage: 'decision'; verification: SetVerification; attempt: Attempt; demo: boolean };
+
+const isExerciseCode = (code: string): code is ExerciseCode => (EXERCISE_CODES as readonly string[]).includes(code);
+
 interface ExecuteProps extends Position, SecondaryActions {
   exercise: KioskSessionExercise;
   error: string | null;
   // Bouts (VITE_MIRA_BOUTS_ENABLED; monitoring/bouts.ts): called with each
   // analysed bout of 5 repetitions; the runner saves it for the therapist.
   onBoutResult?: (bout: Bout, result: BoutResult) => void;
+  onSetVerification?: (verification: SetVerification, decision: SetDecision) => void;
   scores?: readonly ScoredBout[];
   lastBout?: { bout: Bout; result: BoutResult; save?: BoutSaveOutcome | 'saving' } | null; // debug overlay only (testing)
   // `source` is shown on the results screen only; it is never sent to the server.
@@ -277,6 +318,7 @@ export function ExecuteScreen({
   onSkip,
   onEnd,
   onBoutResult,
+  onSetVerification,
   scores = [],
   lastBout = null,
 }: ExecuteProps) {
@@ -290,9 +332,10 @@ export function ExecuteScreen({
 
   // Rest between sets (therapist-set, 0 = none). Display and speech only: it
   // never changes counts, results or the session.
-  const [rest, setRest] = useState<{ endsAtMs: number } | null>(null);
+  const [rest, setRest] = useState<{ endsAtMs: number | null } | null>(null);
   const [nowMs, setNowMs] = useState(0);
   const resting = rest !== null;
+  const [verify, setVerify] = useState<VerifyView | null>(null);
 
   // Wrong-exercise reminder (off unless VITE_MIRA_MONITOR_ENABLED=true). Display
   // only: it never changes counts, results or the session. Paused during the
@@ -300,7 +343,7 @@ export function ExecuteScreen({
   // ONE gate for every wrong-exercise warning on this screen (bout check, stall
   // check, 4 s reminder): at most one per 20 s, none twice for the same bout.
   const [gate] = useState(() => new WarningGate());
-  const monitor = useActivityMonitor(exercise, { paused: resting, gate });
+  const monitor = useActivityMonitor(exercise, { paused: resting || verify !== null, gate });
 
   // ONE speech controller for every live cue: rest, "Next set", the spoken
   // count and the set-complete prompt (two controllers would cut each other off).
@@ -336,6 +379,29 @@ export function ExecuteScreen({
   const [boutNotice, setBoutNotice] = useState<{ text: string; sinceMs: number } | null>(null);
   const stallRef = useRef<{ lastCheckMs: number | null; inFlight: boolean }>({ lastCheckMs: null, inFlight: false });
   const [lastStall, setLastStall] = useState<ExerciseCheck | null>(null); // debug overlay only
+  const expectedCode = [exercise].map(({ code }) => (isExerciseCode(code) ? code : null))[0] ?? null;
+  const verifyOn = boutsOn && boutConfig.setVerification && expectedCode !== null;
+  const attemptRef = useRef<Attempt>({ id: newAttemptId(), setNumber: 1, attemptNumber: 1, analysed: [], closed: false });
+  const verifyRef = useRef<VerifyView | null>(null);
+  const showVerify = (view: VerifyView | null) => {
+    verifyRef.current = view;
+    setVerify(view);
+  };
+  useEffect(() => {
+    verifyRef.current = verify;
+  });
+  const vis = useJointVisibility(!busy && !done && verify === null, resting ? PREPARE_HINT_MS : LIVE_HINT_MS, !resting);
+  const onVerificationRef = useRef(onSetVerification);
+  useEffect(() => {
+    onVerificationRef.current = onSetVerification;
+  });
+  useEffect(
+    () => () => {
+      const view = verifyRef.current;
+      if (view?.stage === 'decision' && !view.attempt.closed) onVerificationRef.current?.({ ...view.verification, outcome: 'cancelled', reason: 'cancelled', scoreEligible: false }, 'cancelled');
+    },
+    [],
+  );
   useEffect(() => {
     mountedRef.current = true;
     trackerRef.current = startBouts(progressRef.current.currentSet, Date.now());
@@ -366,9 +432,16 @@ export function ExecuteScreen({
   const sendBout = (bout: Bout) => {
     const report = onBoutResult;
     if (!report) return;
+    const attempt = attemptRef.current;
     queueRef.current = queueRef.current
       .then(async () => {
         const result = await analyzeBout(boutConfig.feedUrl, exercise, bout.startMs, bout.endMs);
+        if (verifyOn) {
+          if (attempt !== attemptRef.current || attempt.closed) return;
+          attempt.analysed.push({ bout, result });
+          if (result.check.result === 'different_exercise') holdWarning(bout.startMs);
+          return;
+        }
         report(bout, result);
         const line = scoreSpeech(result);
         if (line && mountedRef.current && scoreVoice) scoreVoice.speak(line, { onEnd: () => undefined, onError: () => undefined });
@@ -410,9 +483,14 @@ export function ExecuteScreen({
   }, [camera.enabled, done, reached, progress.currentSet, cues]);
 
   const applyEvent = (event: ProgressEvent): boolean => {
+    if (verifyRef.current) return false;
     const current = progressRef.current;
     const next = progressReducer(current, event);
     if (next === current) return false; // not accepted: nothing happens
+    if (event.type === 'set_complete' && verifyOn) {
+      beginVerification();
+      return true;
+    }
     progressRef.current = next;
     if (camera.enabled && (event.type === 'repetition' || event.type === 'repetition_undo')) setCorrected(true);
     dispatch(event);
@@ -423,7 +501,12 @@ export function ExecuteScreen({
       return true;
     }
     if (event.type !== 'set_complete') return true;
+    finishSet(next, []);
+    return true;
+  };
+  const finishSet = (next: ExerciseProgress, lead: string[]) => {
     const now = Date.now();
+    attemptRef.current = { id: newAttemptId(), setNumber: next.currentSet, attemptNumber: 1, analysed: [], closed: false };
     trackerRef.current = startBouts(next.currentSet, now); // leftovers dropped; restarted at the end of the rest
     stallRef.current.lastCheckMs = null;
     camera.rebaseline(); // the next set counts from its own start
@@ -431,17 +514,117 @@ export function ExecuteScreen({
     if (after.kind === 'rest') {
       setNowMs(now);
       setRest({ endsAtMs: now + after.seconds * 1000 });
+    } else if (after.kind === 'next-set' && vis.enabled) {
+      setRest({ endsAtMs: null });
     }
-    const said = [...releaseWarning(), ...setCompleteCues(after)];
+    const said = [...lead, ...releaseWarning(), ...setCompleteCues(after)];
     if (said.length > 0) cues.speak(said);
-    return true;
+  };
+  const names = (v: SetVerification) => ({
+    expected: exerciseTitle(exercise),
+    predicted: v.predictedExercise && v.predictedExercise !== v.expectedExercise ? (EXERCISE_LABELS[v.predictedExercise] ?? null) : null,
+  });
+  const finalise = (attempt: Attempt, v: SetVerification, decision: SetDecision) => {
+    if (attempt.closed) return [];
+    attempt.closed = true;
+    const kept = decision === 'repeat' ? [] : acceptedBouts(v, attempt.analysed);
+    if (onBoutResult) kept.forEach((a) => onBoutResult(a.bout, a.result));
+    onSetVerification?.(v, decision);
+    return kept;
+  };
+  const beginVerification = () => {
+    const attempt = attemptRef.current;
+    const expected = expectedCode;
+    if (!expected) return;
+    heldRef.current = null;
+    setBoutNotice(null);
+    cues.stop();
+    showVerify({ stage: 'checking' });
+    const progressAtEnd = progressRef.current;
+    let timer = 0;
+    const timedOut = new Promise<boolean>((resolve) => {
+      timer = window.setTimeout(() => resolve(true), boutConfig.verifyTimeoutMs);
+    });
+    void Promise.race([queueRef.current.then(() => false), timedOut]).then((late) => {
+      window.clearTimeout(timer);
+      if (!mountedRef.current || attempt !== attemptRef.current || attempt.closed) return;
+      const v = verifySet({
+        expected,
+        attemptId: attempt.id,
+        setNumber: attempt.setNumber,
+        attemptNumber: attempt.attemptNumber,
+        repetitions: progressAtEnd.repetitionsInSet,
+        analysed: [...attempt.analysed],
+        expectedBouts: boutsPerSet(progressAtEnd.repetitionsInSet),
+        manualCount: camera.source !== 'camera',
+        timedOut: late,
+        thresholds: {
+          acceptConfidence: boutConfig.verifyAcceptConfidence,
+          highConfidence: boutConfig.verifyHighConfidence,
+          minMargin: boutConfig.verifyMinMargin,
+        },
+      });
+      if (v.outcome === 'verified') {
+        const kept = finalise(attempt, v, 'accepted');
+        showVerify(null);
+        const last = [...kept].reverse().find((a) => a.result.scored);
+        const line = last ? scoreSpeech(last.result) : null;
+        const next = progressReducer(progressRef.current, { type: 'set_complete' });
+        progressRef.current = next;
+        dispatch({ type: 'set_complete' });
+        finishSet(next, line ? [verificationSpeech(v, names(v)), line] : [verificationSpeech(v, names(v))]);
+        return;
+      }
+      showVerify({ stage: 'decision', verification: v, attempt, demo: false });
+      cues.speak([verificationSpeech(v, names(v))]);
+    });
+  };
+  const continueUnverified = () => {
+    const view = verifyRef.current;
+    if (view?.stage !== 'decision') return;
+    finalise(view.attempt, view.verification, 'continue');
+    showVerify(null);
+    cues.stop();
+    const next = progressReducer(progressRef.current, { type: 'set_complete' });
+    progressRef.current = next;
+    dispatch({ type: 'set_complete' });
+    finishSet(next, []);
+  };
+  const repeatSet = () => {
+    const view = verifyRef.current;
+    if (view?.stage !== 'decision') return;
+    finalise(view.attempt, view.verification, 'repeat');
+    showVerify(null);
+    cues.stop();
+    const next = progressReducer(progressRef.current, { type: 'set_retry' });
+    progressRef.current = next;
+    dispatch({ type: 'set_retry' });
+    attemptRef.current = {
+      id: newAttemptId(),
+      setNumber: view.attempt.setNumber,
+      attemptNumber: view.attempt.attemptNumber + 1,
+      analysed: [],
+      closed: false,
+    };
+    trackerRef.current = startBouts(next.currentSet, Date.now());
+    stallRef.current.lastCheckMs = null;
+    promptedSetRef.current = null;
+    camera.rebaseline();
+    setRest({ endsAtMs: null });
+    cues.speak([REPEAT_PREPARE_TEXT]);
+  };
+  const setDemo = (demo: boolean) => {
+    cues.stop();
+    const view = verifyRef.current;
+    if (view?.stage === 'decision') showVerify({ ...view, demo });
   };
   const handleEvent = (event: ProgressEvent) => {
     applyEvent(event);
   };
-  const live = !busy && !done && !resting;
+  const live = !busy && !done && !resting && verify === null;
   useVoiceCommands([
     { id: 'skip-rest', run: () => endRest(), enabled: !busy && resting },
+    { id: 'ready', run: () => endRest(), enabled: !busy && resting && rest?.endsAtMs === null },
     { id: 'add-one', run: () => handleEvent({ type: 'repetition' }), enabled: live && !reached },
     { id: 'remove-one', run: () => handleEvent({ type: 'repetition_undo' }), enabled: live && progress.repetitionsInSet > 0 },
     { id: 'complete-set', run: () => handleEvent({ type: 'set_complete' }), enabled: live && reached },
@@ -451,7 +634,7 @@ export function ExecuteScreen({
   ]);
   const lastScored = [...scores].reverse().find((item) => item.result.scored)?.result;
   useAssistantContext({
-    screen: resting ? 'rest between sets' : done ? 'exercise finished' : 'exercise in progress',
+    screen: verify ? 'checking the set' : resting ? 'rest between sets' : done ? 'exercise finished' : 'exercise in progress',
     exercise: exerciseTitle(exercise),
     set: displaySet,
     sets: progress.prescribedSets,
@@ -520,16 +703,18 @@ export function ExecuteScreen({
   }, [boutsOn, boutConfig, cues, exercise, holdWarning, releaseWarning]);
 
   useEffect(() => {
-    if (!rest) return;
+    if (!rest || rest.endsAtMs === null) return;
+    const endsAtMs = rest.endsAtMs;
     const timer = window.setInterval(() => {
       const now = Date.now();
       setNowMs(now);
-      if (now >= rest.endsAtMs) endRest();
+      if (now >= endsAtMs) endRest();
     }, 250);
     return () => window.clearInterval(timer);
   }, [rest, endRest]);
 
-  const restLeft = rest ? secondsLeft(rest.endsAtMs, nowMs) : 0;
+  const restLeft = rest && rest.endsAtMs !== null ? secondsLeft(rest.endsAtMs, nowMs) : 0;
+  const getReady = rest !== null && rest.endsAtMs === null;
   const restUnit = restLeft >= 60 ? 'left' : restLeft === 1 ? 'second left' : 'seconds left';
 
   return (
@@ -556,7 +741,20 @@ export function ExecuteScreen({
         </h1>
       </header>
       <div className="card exec-media">
-        <ExerciseImage code={exercise.code} className="exec-image" />
+        {resting && vis.visibility ? (
+          <div className="exec-vis-large">
+            <VisibilityPanel visibility={vis.visibility} hint={vis.hint} ready={vis.ready} size="large" />
+          </div>
+        ) : (
+          <>
+            <ExerciseImage code={exercise.code} className="exec-image" />
+            {vis.visibility ? (
+              <div className="exec-vis-corner">
+                <VisibilityPanel visibility={vis.visibility} hint={vis.hint} ready={vis.ready} size="small" />
+              </div>
+            ) : null}
+          </>
+        )}
       </div>
       <div className="exec-side">
         <section className="card exec-progress" aria-labelledby="exec-progress-title">
@@ -576,7 +774,15 @@ export function ExecuteScreen({
             </p>
           ) : null}
           {/* The therapist's sets, repetitions and rest define the exercise. */}
-          {rest ? (
+          {getReady ? (
+            <div className="exec-current exec-rest" aria-live="polite">
+              <span className="exec-rest-label">Get ready</span>
+              <span className="counter-label">Tap Start when you are ready</span>
+              <button className="btn btn-primary btn-lg exec-rest-skip" onClick={endRest} disabled={busy}>
+                Start <Icon name="arrowRight" />
+              </button>
+            </div>
+          ) : rest ? (
             <div className="exec-current exec-rest" role="timer" aria-live="polite">
               <span className="exec-rest-label">Rest</span>
               <span className="counter-big">{formatRest(restLeft)}</span>
@@ -615,6 +821,21 @@ export function ExecuteScreen({
         </section>
         {boutsOn ? <AiScoreCard items={scores} variant="live" /> : <MovementQualityCard variant="live" />}
       </div>
+      {verify?.stage === 'checking' ? <CheckingPanel /> : null}
+      {verify?.stage === 'decision' && verify.demo ? (
+        <DemoPanel code={exercise.code} name={exerciseTitle(exercise)} onClose={() => setDemo(false)} />
+      ) : null}
+      {verify?.stage === 'decision' && !verify.demo ? (
+        <DecisionPanel
+          verification={verify.verification}
+          expectedName={exerciseTitle(exercise)}
+          predictedName={names(verify.verification).predicted}
+          canRepeat={verify.attempt.attemptNumber <= boutConfig.verifyExtraAttempts}
+          onRepeat={repeatSet}
+          onWatchDemo={() => setDemo(true)}
+          onContinue={continueUnverified}
+        />
+      ) : null}
       <footer className="action-bar">
         {error ? (
           <p className="message message-error action-bar-error" role="alert">

@@ -53,6 +53,7 @@ export function useFitToScreen(rootRef: RefObject<HTMLElement | null>) {
       }
       apply(shrinkUntilFits(scale, (value) => {
         apply(value);
+        candidates = scrollers(root);
         return overflowing(candidates);
       }));
     };

@@ -13,15 +13,22 @@ import { AdminMenu } from './components/AdminMenu';
 import { Backdrop } from './components/Backdrop';
 import { KioskHeader, type HeaderTone } from './components/KioskHeader';
 import { LoginView } from './components/LoginView';
+import { MissionGate } from './components/MissionGate';
 import { RobotHome } from './components/RobotHome';
 import { SessionRunner } from './components/SessionRunner';
 import { StatusView } from './components/StatusView';
 import { useFitToScreen } from './lib/fitToScreen';
 import { configError, supabase } from './lib/supabase';
+import { COMPLETE_LEAVE_DELAY_MS, endMission, readMissionConfig, SESSION_CHECK_MS, type EndReason } from './robot/mission';
 import { fetchMyActiveSession, fetchMyKioskName, fetchMyRole, signOut, unlinkRobot } from './services/kiosk';
 import type { KioskView } from './types';
 
 // Header status pill: reflects the real state of this kiosk.
+const missionConfig = readMissionConfig({
+  enabled: import.meta.env.VITE_MIRA_MISSION_ENABLED as string | undefined,
+  url: import.meta.env.VITE_MIRA_MISSION_URL as string | undefined,
+});
+
 function headerStatus(view: KioskView): { tone: HeaderTone; label: string } {
   switch (view.kind) {
     case 'ready':
@@ -115,6 +122,47 @@ export default function App() {
     void resolve();
   }, [resolve]);
 
+  const missionSession = useRef<string | null>(null);
+  const leaveTimer = useRef<number | undefined>(undefined);
+  const leave = useCallback((sessionId: string, reason: EndReason) => {
+    if (missionConfig.enabled) void endMission(missionConfig.url, sessionId, reason);
+  }, []);
+
+  const connectedId = view.kind === 'connected' ? view.session.sessionId : null;
+  useEffect(() => {
+    if (view.kind === 'loading' || view.kind === 'error') return;
+    const previous = missionSession.current;
+    if (previous && previous !== connectedId) {
+      window.clearTimeout(leaveTimer.current);
+      leave(previous, 'ended');
+    }
+    missionSession.current = connectedId;
+  }, [view.kind, connectedId, leave]);
+
+  useEffect(() => {
+    if (!missionConfig.enabled || !connectedId) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void fetchMyActiveSession()
+        .then((session) => {
+          if (active && session?.sessionId !== connectedId) reload();
+        })
+        .catch(() => undefined);
+    }, SESSION_CHECK_MS);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [connectedId, reload]);
+
+  const handleSessionComplete = useCallback(
+    (sessionId: string) => {
+      window.clearTimeout(leaveTimer.current);
+      leaveTimer.current = window.setTimeout(() => leave(sessionId, 'completed'), COMPLETE_LEAVE_DELAY_MS);
+    },
+    [leave],
+  );
+
   const handleSignOut = useCallback(() => {
     requestId.current++;
     void signOut();
@@ -155,7 +203,14 @@ export default function App() {
       // Keyed by session: a new session always starts with fresh runner state.
       // onClosed re-asks the server (normally: no active session -> robot home).
       content = (
-        <SessionRunner key={view.session.sessionId} session={view.session} onClosed={reload} onAdminAllowedChange={setAdminAllowed} />
+        <MissionGate key={view.session.sessionId} config={missionConfig} sessionId={view.session.sessionId}>
+          <SessionRunner
+            session={view.session}
+            onClosed={reload}
+            onAdminAllowedChange={setAdminAllowed}
+            onSessionComplete={handleSessionComplete}
+          />
+        </MissionGate>
       );
       break;
     case 'error':
