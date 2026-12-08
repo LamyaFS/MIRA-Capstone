@@ -6,6 +6,7 @@ import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { EmptyState } from '@/components/EmptyState';
+import { errorTextStyle } from '@/components/ErrorState';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScreenContainer } from '@/components/ScreenContainer';
 import { RobotLinkCard } from '@/components/patient/RobotLinkCard';
@@ -19,6 +20,7 @@ import { StatRow, StatTile } from '@/components/ui/StatTile';
 import { usePatientAssignments, usePatientProfile, usePatientProgress } from '@/hooks/patient';
 import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { useRobotLink } from '@/hooks/useRobotLink';
+import { useStartSession } from '@/hooks/useStartSession';
 import { formatDose } from '@/lib/dose';
 import { firstName, formatScore, greetingForTime } from '@/lib/format';
 import { spacing, typography } from '@/theme';
@@ -28,6 +30,8 @@ export default function PatientHomeScreen() {
   const assignments = usePatientAssignments();
   const progress = usePatientProgress();
   const robot = useRobotLink();
+  const session = useStartSession();
+  const linked = robot.data?.linked === true;
   // Also refreshes the robot status after returning from the QR scanner.
   useRefreshOnFocus(profile.refresh, assignments.refresh, progress.refresh, robot.refresh);
 
@@ -87,12 +91,21 @@ export default function PatientHomeScreen() {
                   <Text style={typography.caption}>{formatDose(next)}</Text>
                 </View>
               </View>
-              <PrimaryButton
-                label="View Exercise"
-                onPress={() =>
-                  router.push({ pathname: '/patient/exercise/[assignmentId]', params: { assignmentId: next.id } })
-                }
-              />
+              <View style={styles.actions}>
+                <PrimaryButton
+                  label={linked ? 'Start on MIRA' : 'Start Session'}
+                  onPress={() => void session.start(linked)}
+                  loading={session.starting}
+                />
+                {session.error ? <Text style={errorTextStyle}>{session.error}</Text> : null}
+                <PrimaryButton
+                  label="View Exercise"
+                  variant="secondary"
+                  onPress={() =>
+                    router.push({ pathname: '/patient/exercise/[assignmentId]', params: { assignmentId: next.id } })
+                  }
+                />
+              </View>
             </Card>
           );
         }}
@@ -138,4 +151,5 @@ const styles = StyleSheet.create({
   headerText: { flex: 1, gap: 2 },
   planRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: spacing.sm },
   list: { gap: spacing.sm },
+  actions: { gap: spacing.sm },
 });
